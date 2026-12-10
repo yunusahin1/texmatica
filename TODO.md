@@ -9,6 +9,8 @@
 
 ## P0 — Reliability and quality
 
+- [x] Unified live terminal operation view, section progress, condensed completion summary, detailed previous-operation log, multiline input, retry, clear, and PDF-aware file list.
+
 - [x] Select compatible local TeX engine, initialize writable font caches, fall back on startup failures, and retain the first useful compiler diagnostic.
 
 - [x] Prefer installed system LuaLaTeX on Linux with Bubblewrap isolation; Docker fallback; setup diagnostics and real local compiler integration workflow.

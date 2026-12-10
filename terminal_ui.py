@@ -3,18 +3,54 @@ import os
 import re
 import sys
 import time
+from contextvars import ContextVar
+from importlib.metadata import version, PackageNotFoundError
+from pathlib import Path
 
-from rich.console import Console
+from rich.console import Console, Group
 from rich.markdown import Markdown
 from rich.panel import Panel
+from rich.live import Live
+from rich.table import Table
+from rich.spinner import Spinner
+from rich import box
 from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.text import Text
 from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.styles import Style
+from prompt_toolkit.key_binding import KeyBindings
 
-COMMANDS = ("/help", "/files", "/open", "/status", "/compile", "/diff", "/undo", "/resume", "/new", "/exit")
+COMMANDS = ("/help", "/files", "/open", "/status", "/compile", "/diff", "/undo",
+            "/resume", "/new", "/last", "/retry", "/clear", "/exit")
+COMMAND_HELP = {
+    "/help":"Commands and keyboard shortcuts", "/files":"Browse LaTeX documents",
+    "/open":"Select a document", "/status":"Current workspace",
+    "/compile":"Build active PDF", "/diff":"Compare revisions", "/undo":"Select prior version",
+    "/resume":"Restore saved session", "/new":"Start a new session",
+    "/last":"Detailed log of the last operation", "/retry":"Repeat the last request",
+    "/clear":"Clear screen, keep session", "/exit":"Exit TeXMatica",
+}
+ACTIVE_TASK = ContextVar("texmatica_active_task", default=None)
+
+def version_label():
+    try:
+        return version("texmatica")
+    except PackageNotFoundError:
+        return "dev"
+
+def duration(seconds):
+    whole = int(max(0, seconds))
+    return f"{whole//60}m {whole%60:02d}s" if whole >= 60 else f"{seconds:.1f}s"
+
+def short_path(path, root=None):
+    path = Path(path)
+    try:
+        return path.resolve().relative_to((root or Path.cwd()).resolve()).as_posix()
+    except (ValueError, OSError):
+        return str(path)
+
 
 def safe(text):
     return "".join(c for c in str(text) if c in "\n\t" or (ord(c) >= 32 and not 127 <= ord(c) <= 159))
@@ -28,19 +64,34 @@ def console(stderr=False):
 
 def message(text, style="", *, error=False):
     value = safe(text)
+    task = ACTIVE_TASK.get()
+    if task is not None and task.enabled and (error or value.lstrip().startswith("Warning:")):
+        task.note(value, warning=True)
+        return
     if interactive():
         console(error).print(Text(value, style=style))
     else:
         print(value, file=sys.stderr if error else sys.stdout, flush=True)
 
 def stage(text):
-    message("  " + str(text), "dim cyan")
+    task = ACTIVE_TASK.get()
+    if task is not None and task.enabled:
+        task.stage(text)
+    else:
+        message("  " + str(text), "dim cyan")
 
 def result(text):
-    message("  " + str(text), "bold green")
+    task = ACTIVE_TASK.get()
+    if task is not None and task.enabled:
+        task.artifact(text)
+    else:
+        message("  " + str(text), "bold green")
 
 def answer(text):
-    if interactive():
+    task = ACTIVE_TASK.get()
+    if task is not None and task.enabled:
+        task.response = safe(text)
+    elif interactive():
         console().print(Markdown(safe(text), hyperlinks=False))
     else:
         print(safe(text))
@@ -50,14 +101,204 @@ def banner(model, root):
         print("TeXMatica | " + safe(model) + " | Mathematics workspace")
         print("Create or revise LaTeX in natural language. /help for commands, /exit to quit.")
         return
-    content = Text()
-    content.append("TeXMatica", style="bold bright_magenta")
-    content.append("  /  mathematics workspace\n", style="dim")
-    content.append(safe(model), style="cyan")
-    content.append("  ·  " + safe(root) + "\n", style="dim")
-    content.append("Create, revise, and verify mathematical LaTeX.\n")
-    content.append("Type @ to reference a file  ·  /help for commands  ·  Ctrl-C to cancel", style="dim")
-    console().print(Panel(content, border_style="bright_magenta", expand=False, padding=(1, 2)))
+    out = console()
+    heading = Text.assemble(("TeXMatica", "bold bright_cyan"), ("  v" + version_label(), "dim"))
+    meta = Text.assemble(("  Local AI  ", "dim"), (safe(model), "cyan"),
+                         ("  ·  Mathematics workspace", "dim"))
+    location = Text("  " + safe(root), style="dim", overflow="fold")
+    hint = Text.assemble(("  Create a document", "bold"), ("  or  ", "dim"),
+                         ("@file.tex", "cyan"), ("  to revise one.", "dim"))
+    shortcuts = Text("  /help   /files   /compile   /resume", style="dim")
+    out.print(Panel(Group(heading, meta, location, Text(""), hint, shortcuts),
+                    box=box.ROUNDED, border_style="bright_cyan", padding=(0,1),
+                    expand=False))
+
+def show_help():
+    if not interactive():
+        return False
+    table = Table(box=None, show_header=False, padding=(0,2), expand=False)
+    table.add_column(style="cyan", no_wrap=True)
+    table.add_column()
+    for command in COMMANDS:
+        table.add_row(command, COMMAND_HELP[command])
+    console().print(Panel(Group(Text("Write naturally. Reference a document with @file.tex."),
+        table, Text("Enter send · Alt+Enter newline · Tab complete · Ctrl-C cancel", style="dim")),
+        title="Workspace help", border_style="cyan", box=box.ROUNDED, expand=False))
+    return True
+
+def show_files(root, files, active):
+    if not interactive():
+        return False
+    table = Table(box=box.SIMPLE, expand=True, header_style="dim")
+    table.add_column("Document", overflow="fold")
+    table.add_column("PDF", width=10)
+    for file in files:
+        path = root / file
+        pdf = path.with_suffix(".pdf")
+        try:
+            state = "ready" if pdf.is_file() and pdf.stat().st_mtime_ns >= path.stat().st_mtime_ns else "stale" if pdf.is_file() else "missing"
+        except OSError:
+            state = "unknown"
+        label = ("• " if active == path.resolve() else "  ") + safe(file.as_posix())
+        table.add_row(Text(label, style="bold cyan" if active == path.resolve() else ""),
+                      Text(state, style={"ready":"green","stale":"yellow"}.get(state,"dim")))
+    console().print(table if files else Text("No LaTeX documents yet. Ask TeXMatica to create one.", style="dim"))
+    return True
+
+def clear_screen():
+    if interactive():
+        console().clear()
+    else:
+        print("Screen clearing is available in an interactive terminal.")
+
+class TaskView:
+    """A single live operation, with bounded details available after completion."""
+    def __init__(self, label="Working", *, enabled=None, out=None):
+        self.enabled = interactive() if enabled is None else enabled
+        self.out = out
+        self.phase = safe(label)
+        self.state = "starting"
+        self.section = ""
+        self.section_count = None
+        self.started = 0.0
+        self.model_calls = 0
+        self.tokens = 0
+        self.has_tokens = False
+        self.warnings = []
+        self.events = []
+        self.artifacts = []
+        self.response = None
+        self.live = None
+        self.failed = False
+        self.cancelled = False
+        self.thinking = False
+        self.output_chars = 0
+
+    def __enter__(self):
+        self.started = time.monotonic()
+        self.token = ACTIVE_TASK.set(self)
+        if self.enabled:
+            self.out = self.out or console()
+            self.live = Live(self.render(), console=self.out, transient=True,
+                             refresh_per_second=8, redirect_stdout=False, redirect_stderr=False)
+            self.live.start()
+        return self
+
+    def note(self, text, warning=False):
+        value = safe(text).strip()
+        if not value:
+            return
+        if len(self.events) < 500:
+            self.events.append(value[:4000])
+        if warning and value not in self.warnings:
+            self.warnings.append(value[:4000])
+        self.refresh()
+
+    def stage(self, text):
+        value = safe(text)
+        match = re.match(r"Section (\d+)/(\d+) · (.*)", value)
+        if match:
+            self.section_count = (int(match[1]), int(match[2]))
+            self.section = match[3]
+            self.phase = "Writing section"
+        elif value.startswith("Editing · "):
+            self.section = value.partition(" · ")[2]
+            self.phase = "Editing document"
+        else:
+            self.phase = value
+        self.state = "working"
+        self.note(value)
+
+    def begin_model(self, phase):
+        self.phase = safe(phase)
+        self.state = "waiting for model"
+        self.thinking = False
+        self.output_chars = 0
+        self.model_calls += 1
+        self.refresh()
+
+    def update_model(self, thinking, output):
+        self.thinking = self.thinking or bool(thinking)
+        self.output_chars += len(output)
+        self.state = ("generating" if self.output_chars else
+                      "thinking" if self.thinking else "waiting for model")
+        self.refresh()
+
+    def end_model(self, phase, elapsed, tokens, completed):
+        if tokens is not None:
+            self.tokens += tokens
+            self.has_tokens = True
+        self.state = "working"
+        self.note(f"{phase} · {'done' if completed else 'interrupted'} ({duration(elapsed)}"
+                  + (f" · {tokens:,} tokens" if tokens is not None else "") + ")")
+
+    def artifact(self, text):
+        self.artifacts.append(safe(text).strip())
+        self.note(text)
+
+    def render(self):
+        status = Text.assemble((self.phase, "bold cyan"), ("  ·  " + self.state, "dim"))
+        if self.output_chars and self.state == "generating":
+            status.append(f"  {self.output_chars:,} chars", style="dim")
+        spin = Spinner("dots", text=status, style="cyan")
+        rows = [spin]
+        if self.section_count:
+            current, total = self.section_count
+            # This is current section, not a fabricated overall percentage.
+            rows.append(Text(f"  Section {current}/{total}  {self.section}", style="dim", overflow="fold"))
+        elif self.section:
+            rows.append(Text("  " + self.section, style="dim", overflow="fold"))
+        rows.append(Text(f"  {duration(time.monotonic()-self.started)} elapsed  ·  "
+                         f"{self.model_calls} model calls"
+                         + (f"  ·  {len(self.warnings)} notices" if self.warnings else ""), style="dim"))
+        return Group(*rows)
+
+    def refresh(self):
+        if self.live:
+            self.live.update(self.render())
+
+    def summary(self):
+        elapsed = duration(time.monotonic() - self.started)
+        title = "Cancelled" if self.cancelled else "Stopped" if self.failed else "Completed"
+        style = "yellow" if self.cancelled or self.warnings else "red" if self.failed else "green"
+        if not self.failed and not self.cancelled and self.warnings:
+            title = "Completed with notices"
+        header = Text.assemble((title, "bold "+style),
+                               (f"  ·  {elapsed}  ·  {self.model_calls} model calls", "dim"))
+        if self.has_tokens:
+            header.append(f"  ·  {self.tokens:,} generated tokens", style="dim")
+        rows = [header]
+        for value in sorted(self.artifacts, key=lambda s: s.startswith("PDF:")):
+            kind, sep, name = value.partition(":")
+            rows.append(Text.assemble(("  " + kind + (":" if sep else ""), "bold"),
+                                      (name, "cyan")))
+        if self.warnings:
+            first = self.warnings[0].replace("\n"," ")
+            rows.append(Text("  " + first[:220] + ("…" if len(first)>220 else ""), style="yellow", overflow="fold"))
+            rows.append(Text(f"  {len(self.warnings)} notice(s) · /last for details", style="dim"))
+        if self.artifacts:
+            rows.append(Text("  Continue with a follow-up request, /diff or /compile.", style="dim"))
+        self.out.print(Panel(Group(*rows), border_style=style, box=box.ROUNDED,
+                             padding=(0,1), expand=False))
+        if self.response is not None:
+            self.out.print(Markdown(self.response, hyperlinks=False))
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            self.cancelled = exc_type is KeyboardInterrupt
+            self.failed = exc_type is not None and not self.cancelled
+            if exc is not None:
+                self.note("Cancelled by user" if self.cancelled else "Error: " + safe(exc), warning=True)
+            if self.live:
+                self.live.stop()
+                self.live = None
+                self.summary()
+        finally:
+            ACTIVE_TASK.reset(self.token)
+        return False
+
+    def details(self):
+        return "\n".join(self.events) or "No activity recorded."
 
 def show_diff(lines):
     if not interactive():
@@ -82,10 +323,14 @@ class Activity:
         self.started = 0.0
         self.completed = False
         self.tokens = None
+        self.owner = None
 
     def __enter__(self):
         self.started = time.monotonic()
-        if self.enabled:
+        self.owner = ACTIVE_TASK.get()
+        if self.enabled and self.owner is not None and self.owner.enabled:
+            self.owner.begin_model(self.phase)
+        elif self.enabled:
             self.progress = Progress(SpinnerColumn(style="bright_magenta"),
                 TextColumn("{task.description}", markup=False),
                 TimeElapsedColumn(), console=console(True), transient=True,
@@ -99,6 +344,8 @@ class Activity:
             self.thinking_chars += len(thinking)
         if isinstance(output, str):
             self.output_chars += len(output)
+        if self.owner is not None and self.owner.enabled:
+            self.owner.update_model(thinking if isinstance(thinking,str) else "", output if isinstance(output,str) else "")
         if self.progress:
             if self.output_chars:
                 label = f"generating · {self.output_chars:,} characters"
@@ -114,6 +361,9 @@ class Activity:
             self.tokens = data["eval_count"]
 
     def __exit__(self, exc_type, exc, tb):
+        if self.owner is not None and self.owner.enabled:
+            self.owner.end_model(self.phase, time.monotonic()-self.started, self.tokens,
+                                 exc_type is None and self.completed)
         if self.progress:
             self.progress.stop()
             elapsed = time.monotonic() - self.started
@@ -136,7 +386,7 @@ class WorkspaceCompleter(Completer):
         if before.startswith("/") and " " not in before:
             for command in COMMANDS:
                 if command.startswith(before):
-                    yield Completion(command, start_position=-len(before))
+                    yield Completion(command, start_position=-len(before), display_meta=COMMAND_HELP[command])
             return
         match = re.search(r'(?<!\S)@(?:"([^"\n]*)|([^\s"]*))$', before)
         opening = before.startswith("/open ")
@@ -152,7 +402,7 @@ class WorkspaceCompleter(Completer):
             return
         for path in self.files():
             name = path.as_posix()
-            if name.casefold().startswith(fragment.casefold()):
+            if name.casefold().startswith(fragment.casefold()) or path.name.casefold().startswith(fragment.casefold()):
                 value = '"' + name + '"' if " " in name else name
                 yield Completion(marker + value, start_position=-len(replace), display=name)
 
@@ -160,14 +410,30 @@ class WorkspacePrompt:
     def __init__(self, files):
         self.session = None
         if interactive():
+            keys = KeyBindings()
+            @keys.add("enter")
+            def submit(event):
+                buffer = event.current_buffer
+                if buffer.complete_state:
+                    buffer.cancel_completion()
+                else:
+                    buffer.validate_and_handle()
+            @keys.add("escape", "enter")
+            def newline(event):
+                event.current_buffer.insert_text("\n")
             self.session = PromptSession(
                 history=InMemoryHistory(), completer=WorkspaceCompleter(files),
+                multiline=True, key_bindings=keys,
                 complete_while_typing=False, enable_history_search=True,
-                style=Style.from_dict({"prompt":"bold ansimagenta", "bottom-toolbar":"noreverse ansibrightblack"}))
+                style=Style.from_dict({"prompt":"bold ansicyan",
+                                       "bottom-toolbar":"noreverse ansibrightblack",
+                                       "completion-menu.completion.current":"bg:ansicyan ansiblack"}))
 
     def read(self, active):
         if self.session is None:
             return input("math> ")
-        label = safe(active.name) if active else "new document"
+        label = safe(active.name) if active else "New document"
+        if len(label)>50:
+            label=label[:47]+"…"
         return self.session.prompt([("class:prompt", "❯ ")],
-            bottom_toolbar=label + "  |  @ files · Tab complete · ↑ history · /help")
+            bottom_toolbar=label + "  ·  @ files  ·  Alt+Enter newline  ·  /help")

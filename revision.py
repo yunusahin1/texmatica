@@ -351,7 +351,7 @@ def _revise_document(ai, source_path, request, review, write, in_place=False, *,
                 known = [label for b in body_blocks if b is not block for label in labels(b["text"])]
                 validate(entry["text"], known)
             block["text"] = entry["text"]
-        print(f"Resuming revision: {len(completed)} completed blocks.", flush=True)
+        stage(f"Resuming revision · {len(completed)} completed blocks")
     else:
         save()
     done = {entry["id"] for entry in completed}

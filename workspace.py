@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from locks import exclusive
 from texcheck import publish_pdf
-from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff
+from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff, TaskView, show_help, show_files, clear_screen, interactive
 
 MAX_HISTORY = 16
 REFERENCE = re.compile(r"""(?<!\S)@(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s]+?\.tex)(?=\s|$))""", re.IGNORECASE)
@@ -29,6 +29,9 @@ Workspace commands:
   /undo             Select the preceding version (does not delete or overwrite files)
   /resume           Resume the last saved session
   /new              Start a fresh session
+  /last             Detailed log of the last operation
+  /retry            Repeat the last natural-language request
+  /clear            Clear the screen without changing documents
   /exit             Exit the workspace
   Ctrl-C            Cancel the current operation; keep the session
   Ctrl-D            Exit on Unix-like terminals
@@ -88,6 +91,8 @@ class Workspace:
         self.active=None
         self.versions=[]
         self.history=[]
+        self.last_task=None
+        self.last_request=None
 
     def save(self):
         state={"version":1,"active":str(self.active) if self.active else None,
@@ -224,10 +229,12 @@ class Workspace:
         if command in ("/exit","/quit"):
             return False
         if command=="/help":
-            print(HELP)
+            if not show_help():
+                print(HELP)
         elif command=="/files":
             files=recent_files(self.root)
-            print("\n".join(terminal_text(p) for p in files) if files else "No .tex files found.")
+            if not show_files(self.root, files, self.active):
+                print("\n".join(terminal_text(p) for p in files) if files else "No .tex files found.")
         elif command=="/open":
             if not arg:
                 raise SessionError("Usage: /open PATH")
@@ -238,12 +245,26 @@ class Workspace:
             if not self.active:
                 raise SessionError("No active document. Use /open PATH or @file.tex.")
             with exclusive(self.active.resolve()):
-                publish_pdf(self.active)
+                task=TaskView("Compiling PDF")
+                self.last_task=task
+                with task:
+                    if publish_pdf(self.active) is None:
+                        task.failed=True
+        elif command=="/last":
+            print(self.last_task.details() if self.last_task else "No operation recorded yet.")
+        elif command=="/retry":
+            if not self.last_request:
+                raise SessionError("No previous request to retry.")
+            self.perform(self.last_request)
+        elif command=="/clear":
+            clear_screen()
+            banner(self.ai.model,self.root)
         elif command=="/resume":
             self.resume()
             self.status()
         elif command=="/new":
             self.active,self.versions,self.history=None,[],[]
+            self.last_request,self.last_task=None,None
             self.save()
             print("New session. Existing documents are unchanged.")
         elif command=="/undo":
@@ -274,6 +295,13 @@ class Workspace:
             raise SessionError("Unknown command. Use /help.")
         return True
 
+    def perform(self,raw):
+        self.last_request=raw
+        task=TaskView("Understanding request")
+        self.last_task=task
+        with task:
+            self.turn(raw)
+
     def run(self, resume=False):
         # One interactive session per workspace; one-shot operations keep their own locks.
         with exclusive(self.state_path):
@@ -293,11 +321,12 @@ class Workspace:
                         if not self.command(raw):
                             return 0
                     else:
-                        self.turn(raw)
+                        self.perform(raw)
                 except EOFError:
                     print()
                     return 0
                 except KeyboardInterrupt:
                     print("\nCancelled. Completed work is retained; repeat the request to resume.")
                 except self.errors as exc:
-                    message("Error: "+terminal_text(exc), "bold red", error=True)
+                    if not interactive() or not self.last_task or not self.last_task.failed:
+                        message("Error: "+terminal_text(exc), "bold red", error=True)

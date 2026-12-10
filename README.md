@@ -110,8 +110,17 @@ with a live output-character count. Completed stages include timing and actual
 Ollama token counts when available. Raw model thinking is not displayed or saved.
 Non-terminal output stays plain. Set TEXMATICA_PLAIN=1 to disable the enhanced UI (TUTORIAL_PLAIN is still supported).
 
+The interactive terminal groups model calls into a single live operation rather
+than printing a line for every internal request. It reports actual thinking or
+generation activity, current section, elapsed time, and notices. Completion
+shows the saved TeX/PDF paths and measured token totals when supplied by Ollama.
+Use /last to inspect the previous operation's detailed log and /retry to repeat
+the last request. Alt+Enter inserts a newline; Enter submits. /clear clears the
+screen without resetting the active document. /files shows PDF availability
+and whether a PDF may be older than its source. Plain/non-TTY output is retained.
+
 Commands: /help, /files, /open PATH, /status, /compile, /diff, /undo, /resume,
-/new and /exit. /undo selects a previous copy; it does not delete or overwrite
+/new, /last, /retry, /clear and /exit. /undo selects a previous copy; it does not delete or overwrite
 files. Ctrl-C cancels the current request and preserves completed checkpoints.
 The model chooses create, revise or answer; it cannot execute shell commands or
 choose arbitrary file paths. Answers about a selected file use a bounded excerpt

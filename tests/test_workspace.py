@@ -79,6 +79,16 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(self.ws.run(),0)
         self.create.assert_called_once()
 
+    def test_retry_and_new_preserve_documents(self):
+        self.ai.generate.side_effect=['{"action":"create"}','{"action":"create"}']
+        self.ws.perform("Create notes")
+        self.assertTrue(self.ws.command("/retry"))
+        self.assertEqual(self.create.call_count,2)
+        self.ws.command("/new")
+        with self.assertRaises(SessionError):
+            self.ws.command("/retry")
+        self.assertTrue(self.source.exists())
+
     def test_files_and_terminal_text(self):
         hidden=self.root/".hidden"
         hidden.mkdir()

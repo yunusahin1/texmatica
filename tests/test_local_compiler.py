@@ -105,9 +105,10 @@ class LocalIntegrationTests(unittest.TestCase):
         import main
         plan={"title":"Линейная алгебра","kind":"notes","language":"ru","notation":"",
               "sections":[{"title":"Матрицы","scope":"test","subsections":[]}]}
-        result=texcheck.compile_source(main.assemble(plan,["Матрица $A$."]))
-        self.assertTrue(result["ok"],result["log"])
-        self.assertEqual(result["engine"],"lualatex")
+        source=main.assemble(plan,["Матрица $A$."])
+        local=texcheck.compile_local(source,texcheck.local_tools("lualatex"))
+        self.assertTrue(local["ok"],local["log"])
+        self.assertEqual(local["engine"],"lualatex")
 
     def test_host_file_not_mounted(self):
         import tempfile

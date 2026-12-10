@@ -607,7 +607,7 @@ def compile_revision(ai, request, prefix, blocks, suffix, chosen):
             warnings = ["Compiler repair incomplete: " + str(exc)]
             break
     for warning in warnings:
-        print("Warning: " + warning, flush=True)
+        message("Warning: " + warning, "yellow", error=True)
     return "".join(b["text"] for b in blocks), compiler_comments(warnings)
 
 def audit_revision(ai, blocks):
@@ -628,7 +628,7 @@ def audit_revision(ai, blocks):
     issues.extend(unresolved_obligations(entries))
     issues.extend(bibliography_issues("\n".join(block["text"] for block in blocks)))
     if issues:
-        print(f"Warning: {len(issues)} potential consistency or audit issue(s); see LaTeX comments.", flush=True)
+        message(f"Warning: {len(issues)} potential consistency or audit issue(s); see LaTeX comments.", "yellow", error=True)
     return audit_comments(issues)
 
 def validate_revision_checkpoint(body, known_labels):
@@ -866,10 +866,10 @@ def _generate_document(ai, request, directory):
                 compile_warnings.append(f"Consistency ledger incomplete after repair of unit {index+1}.")
         issues = final_audit(ai, entries, plan)
     for warning in compile_warnings:
-        print("Warning: " + warning, flush=True)
+        message("Warning: " + warning, "yellow", error=True)
     issues.extend(extra_quality_checks(ai,request,plan,bodies,entries))
     if issues:
-        print(f"Warning: {len(issues)} potential mathematical or coverage issue(s); see comments in the LaTeX source.", flush=True)
+        message(f"Warning: {len(issues)} potential mathematical or coverage issue(s); see comments in the LaTeX source.", "yellow", error=True)
     directory.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-z0-9]+", "-", plan["title"].lower()).strip("-")[:64] or "mathematics"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")

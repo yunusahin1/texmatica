@@ -31,10 +31,11 @@ def docker_available():
 # project, credentials, host /tmp, or network is mounted.
 SYSTEM_PATHS = ("/usr", "/bin", "/sbin", "/lib", "/lib64",
                 "/etc/texmf", "/etc/fonts", "/etc/ld.so.cache",
-                "/etc/alternatives", "/var/lib/texmf", "/var/cache/fontconfig")
+                "/etc/alternatives", "/var/lib/texmf", "/var/cache/fontconfig",
+                "/etc/localtime", "/etc/machine-id")
 
 LOCAL_SCRIPT = """set -eu
-mkdir -p "$TEXMFVAR" "$TEXMFCONFIG" "$TEXMFCACHE"
+mkdir -p "$TEXMFVAR" "$TEXMFCONFIG" "$TEXMFCACHE" "$XDG_CACHE_HOME"
 cat > document.tex
 "$1" -no-shell-escape -interaction=nonstopmode -halt-on-error -file-line-error document.tex >&2
 "$1" -no-shell-escape -interaction=nonstopmode -halt-on-error -file-line-error document.tex >&2
@@ -64,7 +65,8 @@ def sandbox_args(bwrap):
     args += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
              "--tmpfs", "/work", "--chdir", "/work"]
     for key, value in {
-        "HOME": "/work", "TMPDIR": "/tmp",
+        "HOME": "/work", "TMPDIR": "/tmp", "USER": "texmatica", "LOGNAME": "texmatica",
+        "XDG_CACHE_HOME": "/work/cache",
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
         "TEXMFVAR": "/work/texmf-var", "TEXMFCONFIG": "/work/texmf-config",
@@ -233,7 +235,7 @@ def compile_docker(source):
             if proc.returncode in (125,126,127):
                 raise CompileError("Container could not run: " + log[-500:])
             if proc.returncode != 0:
-                return {"ok": False, "log": log, "pdf": None}
+                return {"ok": False, "log": log, "pdf": None, "backend": "docker", "engine": "lualatex"}
             size = pdf_file.tell()
             if not 0 < size <= MAX_PDF_BYTES:
                 raise CompileError("Compiler did not produce a PDF within the size limit. Rebuild the compiler image if needed: " + BUILD_COMMAND)
@@ -241,7 +243,7 @@ def compile_docker(source):
             pdf = pdf_file.read()
             if not valid_pdf(pdf):
                 raise CompileError("Compiler output is not a complete PDF. Rebuild the compiler image: " + BUILD_COMMAND)
-            return {"ok": True, "log": log, "pdf": pdf}
+            return {"ok": True, "log": log, "pdf": pdf, "backend": "docker", "engine": "lualatex"}
     except subprocess.TimeoutExpired as exc:
         raise CompileError("Compiler timed out.") from exc
     except OSError as exc:
