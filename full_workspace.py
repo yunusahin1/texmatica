@@ -8,7 +8,7 @@ import threading
 import time
 from pathlib import Path
 
-from prompt_toolkit.application import Application
+from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.completion import Completer
 from prompt_toolkit.document import Document
@@ -99,7 +99,7 @@ class FullWorkspace:
             HSplit([Frame(self.tree,title=lambda:"Models" if self.sidebar_mode=="models" else "Explorer"),
                     Window(FormattedTextControl(self.sidebar_hint),height=2)],
                    width=Dimension(min=18,preferred=36,max=44)),
-            filter=Condition(lambda:self.sidebar_visible and self.app.output.get_size().columns>=72))
+            filter=Condition(lambda:self.sidebar_visible and get_app().output.get_size().columns>=72))
         main=HSplit([
             Frame(self.chat,title="Conversation"),
             Window(FormattedTextControl(self.status_text),height=3,wrap_lines=True),
@@ -301,7 +301,8 @@ class FullWorkspace:
             return
         if text=="/clear":
             self.transcript=""
-            self.chat.text=""
+            self.chat.buffer.set_document(Document(""),bypass_readonly=True)
+            self.app.invalidate()
             return
         if text=="/files":
             self.sidebar_mode="files"
@@ -359,6 +360,7 @@ class FullWorkspace:
             self.refresh_files()
             if text.startswith("/model ") or text.startswith("/open "):
                 self.sidebar_mode="files"
+                self.selected=0
                 self.app.layout.focus(self.editor)
             self.app.invalidate()
 

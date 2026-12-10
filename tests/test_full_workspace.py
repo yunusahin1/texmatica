@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
-from prompt_toolkit.input import DummyInput
+from prompt_toolkit.input import DummyInput, create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from terminal_ui import UI_SINK, TaskView, Activity, stage, result, message, CANCEL_EVENT, check_cancelled
 from full_workspace import FullWorkspace, explorer_rows
@@ -33,6 +33,31 @@ class FullWorkspaceTests(unittest.TestCase):
             self.assertNotIn("\x1b",app.transcript)
             self.assertTrue(app.app.full_screen)
             self.assertEqual(app.current_rows(),[])
+
+    def test_interactive_input_and_exit(self):
+        async def scenario():
+            with tempfile.TemporaryDirectory() as tmp:
+                ws=Workspace(Mock(model="gemma4"),Mock(),Mock(),atomic_write,Path(tmp))
+                with create_pipe_input() as pipe:
+                    screen=FullWorkspace(ws,input=pipe,output=DummyOutput())
+                    async def type_commands():
+                        await asyncio.sleep(.15)
+                        pipe.send_text("/status\r")
+                        for _ in range(100):
+                            if "Model: gemma4" in screen.transcript and not screen.busy:
+                                break
+                            await asyncio.sleep(.02)
+                        self.assertIn("Model: gemma4",screen.transcript)
+                        pipe.send_text("/exit\r")
+                    run=asyncio.create_task(screen.app.run_async())
+                    writer=asyncio.create_task(type_commands())
+                    try:
+                        await asyncio.wait_for(writer,5)
+                        self.assertEqual(await asyncio.wait_for(run,5),0)
+                    finally:
+                        if not run.done():
+                            run.cancel()
+        asyncio.run(scenario())
 
     def test_task_events_without_nested_live(self):
         events=[]
