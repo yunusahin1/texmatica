@@ -11,7 +11,9 @@
 
 - [x] Revise an existing standalone .tex file from a natural-language instruction; preserve unrelated blocks and original file by default; optional explicit in-place edit.
 - [x] Resume interrupted revisions automatically using source-content-bound checkpoints; re-audit the edited document and refresh generated consistency warnings.
-- [ ] Extend revision to preamble edits, multi-file projects, oversized sections, concurrent-run locking and checkpoint cleanup.
+- [x] Split oversized revision blocks at safe paragraph boundaries; reject indivisible oversized paragraphs.
+- [x] Cross-platform advisory locks for matching generation checkpoints and referenced files.
+- [ ] Extend revision to preamble edits, multi-file projects and stale-checkpoint cleanup.
 
 - [x] Adaptive two-level planning: short solutions versus chapters and subsections.
 - [x] Shared notation guide, bounded recent-context memory and unique reference labels.
@@ -20,9 +22,11 @@
 - [x] Structural checks for braces, math delimiters, environments and cross-references.
 - [x] Unit tests for hierarchy, review/repair, interruption/resume and unchanged CLI.
 - [ ] Run live Gemma 4 smoke tests on short problems, homework and long-form books; record exact model, runtime, memory and output.
-- [ ] Handle truncated responses by splitting units automatically and cap total prompt budgets.
+- [x] Bounded recursive splitting after truncated unit responses, conservative prompt budget checks, and ordered label-safe assembly.
+- [ ] Improve actual token estimation and split extremely large source prompts.
 - [x] Optional isolated Docker compiler for creation, no network or host mounts, bounded source-local compiler repair and visible failure warnings.
-- [ ] Validate actual compilation with representative generated documents and integrate compiler-assisted revision repair.
+- [x] Isolated compiler-assisted revision repair confined to selected blocks.
+- [ ] Validate actual compilation with representative generated documents.
 - [ ] Evaluate mathematical correctness against a curated set of known solutions and proofs.
 
 ## P1 — Mathematical rigor

@@ -1,5 +1,6 @@
 """Targeted, non-destructive revision of standalone mathematical LaTeX."""
 import json
+from locks import exclusive
 import hashlib
 import re
 from datetime import datetime
@@ -72,6 +73,56 @@ def split_blocks(body):
         blocks.append({"id": i, "title": title, "text": body[start:stop]})
     return blocks
 
+PARAGRAPH_SCAN = re.compile(
+    r"%[^\r\n]*|\\(?:begin|end)\s*\{[^{}]+\}|\\[A-Za-z@]+|\\[^A-Za-z@]|[{}]|\$+|\r?\n[ \t]*\r?\n"
+)
+
+def bounded_blocks(blocks, limit=7000):
+    """Split long blocks only at top-level paragraph boundaries; never split math."""
+    result = []
+    for block in blocks:
+        text = block["text"]
+        if len(text) <= limit:
+            result.append(dict(block))
+            continue
+        depth, environments, math, start, last = 0, [], None, 0, 0
+        boundaries = []
+        for m in PARAGRAPH_SCAN.finditer(text):
+            t = m.group()
+            if t.startswith("%"):
+                continue
+            if t == "{":
+                depth += 1
+            elif t == "}":
+                depth -= 1
+            elif t.startswith(r"\begin{"):
+                environments.append(t[7:-1])
+            elif t.startswith(r"\end{") and environments and environments[-1] == t[5:-1]:
+                environments.pop()
+            elif t in ("$", "$$"):
+                math = None if math == t else t
+            elif t in (r"\(",r"\["):
+                math = r"\)" if t == r"\(" else r"\]"
+            elif t == math:
+                math = None
+            elif "\n" in t and t.strip() == "" and depth == 0 and not environments and math is None:
+                boundaries.append(m.end())
+        boundaries.append(len(text))
+        for end in boundaries:
+            if end-start > limit and last > start:
+                result.append({"title":block["title"] + " (continued)", "text":text[start:last]})
+                start = last
+            if end-start > limit:
+                # Indivisible environment or paragraph: preserve it for explicit rejection if selected.
+                result.append({"title":block["title"] + " (long paragraph)", "text":text[start:end]})
+                start = end
+            last = end
+        if start < len(text):
+            result.append({"title":block["title"] + " (continued)", "text":text[start:]})
+    for index, block in enumerate(result):
+        block["id"] = index
+    return result
+
 def select_blocks(ai, request, blocks):
     chosen = set()
     eligible = [b for b in blocks if b["text"].strip()]
@@ -119,7 +170,7 @@ def preserve_spacing(original, revised):
     trailing = re.search(r"\s*$", original).group()
     return leading + revised.strip() + trailing
 
-REVISION_CACHE_VERSION = 1
+REVISION_CACHE_VERSION = 2
 
 def revision_checkpoint(ai, source_path, source, request, in_place):
     identity = {
@@ -165,7 +216,12 @@ def clear_old_audit(prefix):
         return "".join(lines[i:])
     return prefix
 
-def revise_document(ai, source_path, request, review, write, in_place=False, *, audit=None, validate=None):
+def revise_document(ai, source_path, request, review, write, in_place=False, *, audit=None, validate=None, compiler=None):
+    with exclusive(Path(source_path).resolve()):
+        return _revise_document(ai, source_path, request, review, write, in_place,
+                                audit=audit, validate=validate, compiler=compiler)
+
+def _revise_document(ai, source_path, request, review, write, in_place=False, *, audit=None, validate=None, compiler=None):
     """Change only selected body blocks, preserve preamble and original by default."""
     source_path = Path(source_path)
     if source_path.suffix.lower() != ".tex" or not source_path.is_file():
@@ -174,7 +230,7 @@ def revise_document(ai, source_path, request, review, write, in_place=False, *, 
         raise RevisionError("Describe what to revise.")
     source = source_path.read_bytes().decode("utf-8")
     prefix, body, suffix = split_document(source)
-    blocks = split_blocks(body)
+    blocks = bounded_blocks(split_blocks(body))
     checkpoint = revision_checkpoint(ai, source_path, source, request, in_place)
     if checkpoint.exists():
         chosen, completed = restore_revision(checkpoint, blocks)
@@ -236,8 +292,15 @@ def revise_document(ai, source_path, request, review, write, in_place=False, *, 
         # Do not repeatedly resume a known-invalid completed revision.
         checkpoint.unlink(missing_ok=True)
         raise
+    if compiler is not None:
+        result, warnings = compiler(ai, request, prefix, blocks, suffix, chosen)
+        check_references(result)
+        # Refresh old compiler comments without touching ordinary user comments.
+        prefix = re.sub(r"(?m)^% LaTeX validation: [^\r\n]*(?:\r?\n|$)", "", prefix)
+        prefix = clear_old_audit(prefix)
+        prefix = warnings + prefix
     if audit is not None:
-        comments = audit(ai, split_blocks(result))
+        comments = audit(ai, bounded_blocks(split_blocks(result)))
         prefix = comments + clear_old_audit(prefix)
     if in_place:
         destination = source_path

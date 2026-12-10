@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import requests
+from locks import exclusive, LockError
 from revision import revise_document, parse_reference, RevisionError, check_references
 from texcheck import available as compiler_available, compile_source, error_unit, CompileError
 from symbolic import CHECK_SCHEMA, EXTRACTION_PROMPT, CheckError, check_claims
@@ -37,6 +38,9 @@ SYSTEM = (
 class GenerationError(RuntimeError):
     pass
 
+class OutputTruncated(GenerationError):
+    pass
+
 class Ollama:
     def __init__(self, model, host, context=16384, tokens=8192, timeout=900):
         if not host.startswith(("http://", "https://")):
@@ -58,6 +62,11 @@ class Ollama:
             payload["format"] = schema
             payload["prompt"] += "\nJSON schema:\n" + json.dumps(schema)
             payload["options"]["temperature"] = 0
+        # Conservative estimate, not an exact tokenizer. Never silently truncate source.
+        estimated = (len((SYSTEM + payload["prompt"]).encode("utf-8")) + 1) // 2
+        if estimated + 1024 >= self.context:
+            raise OutputTruncated("Prompt exceeds the conservative context budget.")
+        payload["options"]["num_predict"] = min(self.tokens, self.context - estimated - 512)
         try:
             response = requests.post(self.url, json=payload, timeout=(10, self.timeout))
             response.raise_for_status()
@@ -70,7 +79,7 @@ class Ollama:
         if not isinstance(data, dict) or data.get("error"):
             raise GenerationError(f"Invalid Ollama response: {data}")
         if data.get("done") is not True or data.get("done_reason") == "length":
-            raise GenerationError("Incomplete model output. Ask for a shorter document or increase the model token budget in main.py.")
+            raise OutputTruncated("Incomplete model output; the unit may need to be split.")
         answer = data.get("response")
         if not isinstance(answer, str) or not answer.strip():
             raise GenerationError("Ollama returned no usable answer.")
@@ -307,6 +316,8 @@ def reviewed_unit(ai, prompt, prefix, known_labels):
             if failures:
                 raise GenerationError("Exact polynomial checks failed: " + "; ".join(failures))
             return body, labels
+        except OutputTruncated:
+            raise
         except GenerationError as exc:
             if attempt == 2:
                 raise GenerationError(f"Could not repair unit {prefix}: {exc}") from exc
@@ -314,6 +325,36 @@ def reviewed_unit(ai, prompt, prefix, known_labels):
                 prompt + "\nCorrect this LaTeX body. Validation error: " + str(exc)
                 + "\nReturn the complete corrected body.\n" + candidate
             )
+
+def adaptive_unit(ai, prompt, prefix, known_labels, depth=0):
+    """Split a truncated unit into complementary ordered parts without changing its ID."""
+    try:
+        return reviewed_unit(ai, prompt, prefix, known_labels)
+    except OutputTruncated:
+        if depth >= 2:
+            raise
+        print("Splitting an oversized mathematical unit...", flush=True)
+        # Ask the model for complementary scopes rather than blindly slicing LaTeX.
+        schema = {"type":"object", "required":["first","second"],
+                  "properties":{"first":{"type":"string"},"second":{"type":"string"}}}
+        raw = json.loads(ai.generate(
+            "Divide the requested mathematical unit into exactly two short, complementary "
+            "scope descriptions, in logical order. Cover the full original scope without overlap. "
+            "Do not write LaTeX yet. Each description must be under 600 characters.\n" + prompt,
+            schema))
+        if not isinstance(raw, dict) or any(not isinstance(raw.get(k), str)
+                or not 1 <= len(raw[k].strip()) <= 600 for k in ("first","second")):
+            raise GenerationError("Invalid adaptive split plan.")
+        first, labels1 = adaptive_unit(ai, prompt + "\nWrite only the first part: " + raw["first"]
+                                      + "\nLeave the second part for the next response.",
+                                      prefix + "a:", known_labels, depth+1)
+        second, labels2 = adaptive_unit(ai, prompt + "\nWrite only the second part: " + raw["second"]
+                                       + "\nContinue after the first part without repetition. "
+                                       + "\nPrevious ending:\n" + first[-1200:],
+                                       prefix + "b:", list(known_labels)+labels1, depth+1)
+        result = first + "\n\n" + second
+        lint_body(result, prefix, known_labels)
+        return result, labels1+labels2
 
 def context_memory(bodies, labels):
     # Include a bounded excerpt of recent reviewed content plus actual label names.
@@ -353,6 +394,47 @@ def audit_comments(issues):
         message = message.replace("^", "")
         lines.append(f"% Units {units_text}: {message}")
     return "\n".join(lines) + "\n"
+
+def compile_revision(ai, request, prefix, blocks, suffix, chosen):
+    """Compile revised source in Docker and repair only explicitly selected blocks."""
+    from revision import labels, preserve_spacing
+    if not compiler_available():
+        return "".join(b["text"] for b in blocks), compiler_comments(
+            ["Isolated compiler not available; revision was structurally checked only."])
+    blocks = [dict(b) for b in blocks]
+    warnings = []
+    for attempt in range(3):
+        # Mark the temporary compiler source, not the final document.
+        marked = prefix + "\n" + "".join(
+            f"\n% tutorial-unit {i+1}\n" + b["text"] + "\n% tutorial-end-unit\n"
+            for i,b in enumerate(blocks)) + suffix
+        try:
+            outcome = compile_source(marked)
+        except CompileError as exc:
+            warnings = ["Isolated compilation unavailable: " + str(exc)]
+            break
+        if outcome["ok"]:
+            break
+        index = error_unit(marked,outcome["log"])
+        if attempt == 2 or index is None or not 0 <= index < len(blocks) or blocks[index]["id"] not in chosen:
+            warnings = ["Compiler error outside selected repair scope or retry budget: " + outcome["log"][-600:]]
+            break
+        target = blocks[index]
+        known = [label for b in blocks if b is not target for label in labels(b["text"])]
+        prompt = ("Correct only this selected LaTeX block to fix the compiler diagnostic. "
+                  "Preserve its heading, math, labels and requested changes. Return raw complete body.\n"
+                  f"Request: {request}\nDiagnostic: {outcome['log'][-1800:]}\nBlock:\n{target['text']}")
+        try:
+            corrected,_ = reviewed_unit(ai,prompt,None,known)
+            candidate = preserve_spacing(target["text"],corrected)
+            check_references("".join(candidate if b is target else b["text"] for b in blocks))
+            target["text"] = candidate
+        except (GenerationError, RevisionError) as exc:
+            warnings = ["Compiler repair incomplete: " + str(exc)]
+            break
+    for warning in warnings:
+        print("Warning: " + warning, flush=True)
+    return "".join(b["text"] for b in blocks), compiler_comments(warnings)
 
 def audit_revision(ai, blocks):
     """Refresh consistency warnings from the actual revised document, not old state."""
@@ -491,7 +573,11 @@ def checkpoint_path(ai, request, directory):
     return directory.parent / ".tutorial-cache" / (key + ".json")
 
 def generate_document(ai, request, directory=Path("documents")):
-    """One prompt, automatic review and hidden resumable checkpoints, one final .tex."""
+    """One prompt; prevent concurrent edits of the same checkpoint."""
+    with exclusive(checkpoint_path(ai, request.strip(), directory)):
+        return _generate_document(ai, request, directory)
+
+def _generate_document(ai, request, directory):
     request = request.strip()
     if not request:
         raise GenerationError("Enter a mathematical topic or request.")
@@ -529,7 +615,7 @@ def generate_document(ai, request, directory=Path("documents")):
         if entries:
             memory += "\nRelevant mathematical ledger (grounded excerpts):\n" + relevant_memory(entries, leaf["title"] + " " + leaf["scope"])
         prompt = section_prompt(request, plan, index, memory)
-        body, new_labels = reviewed_unit(ai, prompt, f"s{index + 1}:", labels)
+        body, new_labels = adaptive_unit(ai, prompt, f"s{index + 1}:", labels)
         new_entries = collect_ledger(ai, body, index + 1) if len(leaves) > 1 else []
         bodies.append(body)
         labels.extend(new_labels)
@@ -591,13 +677,13 @@ def main(argv=None):
         ai = Ollama(model, host)
         if source is not None:
             path = revise_document(ai, source, request, reviewed_unit, atomic_write, args.in_place,
-                                   audit=audit_revision, validate=validate_revision_checkpoint)
+                                   audit=audit_revision, validate=validate_revision_checkpoint, compiler=compile_revision)
             print(f"Revised: {path}")
         else:
             path = generate_document(ai, request)
             print(f"Created: {path}")
         return 0
-    except (GenerationError, OSError, ValueError, EOFError) as exc:
+    except (GenerationError, LockError, OSError, ValueError, EOFError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

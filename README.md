@@ -85,10 +85,12 @@ locally in a hidden .tutorial-cache directory beside the source; successful
 revisions remove their checkpoint. Changing the source starts a new revision.
 The revised document receives a fresh bounded consistency audit; incomplete
 checks or suspected contradictions appear as source comments. Ordinary user
-comments are preserved. Avoid concurrent revisions of the same file.
+comments are preserved. Matching requests and file revisions use OS advisory locks to prevent concurrent edits.
 
 Revision currently supports standalone UTF-8 .tex files with standard LaTeX
-body syntax, not multi-file projects, oversized sections, or preamble redesign.
+body syntax. Long sections are split at safe paragraph boundaries; individual
+oversized environments or paragraphs, multi-file projects, and preamble redesign
+are not yet supported.
 Selection and review are model-based; verify edits and compile trusted source
 yourself. It is not a TeX compiler.
 
@@ -98,9 +100,10 @@ If Docker is installed, build the local compiler image once:
 
     docker build -f docker/Dockerfile -t tutorial-cli-tex:local .
 
-Creation automatically detects this image and compiles generated TeX in an
+Creation and revision automatically detect this image and compiles generated TeX in an
 unprivileged, network-disabled, resource-limited container with no host mounts.
-It attempts to repair identifiable section-level compiler errors; otherwise it
+It attempts to repair identifiable section-level compiler errors (selected blocks
+only during revision); otherwise it
 keeps the .tex and prints/comments a warning. No PDF is retained. Without the
 image, structural checks still run and the CLI prints a validation warning.
 Docker isolation is not a formal security guarantee. Never compile unknown TeX
