@@ -453,3 +453,17 @@ The model receives only relevant extracted text from explicit or attached files.
 Windows imports recognize both \\wsl.localhost and \\wsl$ paths in the current distribution, extended-length paths, alternate drive-path spelling, and accessible mounted drives. If conversion still fails, the error includes the selected path and conversion diagnostics. Other distributions and unmounted network shares may not be accessible from WSL.
 
 On WSL, Import also supports Windows-accessible virtual drives (such as Google Drive for desktop G:) that are not mounted in Linux. If direct path mapping fails or the mapped file is unavailable, Windows PowerShell reads only the selected file and transfers its bounded bytes through standard output into a private temporary directory. The original is unchanged; TeXMatica validates and saves the imported copy using its normal import pipeline and removes the temporary file. No drive mount or administrator privileges are required. If Windows cannot read an online-only file, make it available offline and retry. This applies to the Import button and explicit /import Windows paths, not /attach, which needs an accessible local path.
+
+
+### Recovering interrupted long documents
+
+Completed generation units are checkpointed. If a unit fails, repeat the
+same request in the same directory with unchanged model, reviewer, mode,
+context and reference sources (or /retry in the running session).
+Reference-specific recovery preserves existing label keys, can restore a
+removed label only at an exact unchanged unique source anchor, and otherwise
+requests a targeted model repair. After two unsuccessful reference repairs,
+it can regenerate the unit with self-contained dependencies. All accepted
+units still pass structural, reference and exact-calculation checks.
+Unresolved references are never silently accepted. Existing checkpoint
+identities are unchanged in v0.31.4.

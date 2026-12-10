@@ -51,6 +51,11 @@ class GenerationError(RuntimeError):
 class OutputTruncated(GenerationError):
     pass
 
+class UndefinedReferences(GenerationError):
+    def __init__(self, names):
+        self.names=tuple(sorted(names))
+        super().__init__('Undefined references: '+', '.join(self.names))
+
 class Ollama:
     def __init__(self, model, host, context=16384, tokens=8192, timeout=900):
         if not host.startswith(("http://", "https://")):
@@ -448,7 +453,7 @@ def lint_body(body, prefix=None, known_labels=()):
         raise GenerationError(f"Every new label must start with {prefix}")
     missing = set(REFERENCE.findall(source)) - set(labels) - set(known_labels)
     if missing:
-        raise GenerationError("Undefined references: " + ", ".join(sorted(missing)))
+        raise UndefinedReferences(missing)
     return labels
 
 BODY_RULES = r"""
@@ -523,18 +528,89 @@ def verification_note(body, warning):
     # Only fixed application-generated warnings are used here.
     return "% Mathematical verification: " + warning + "\n" + body
 
+def visible_latex(body):
+    # Preserve escaped percent signs and avoid treating comments as declarations.
+    return re.sub(r"\\.|%[^\n]*",lambda m:"" if m.group().startswith("%") else m.group(),body)
+
+def restore_unchanged_label_anchors(draft,body,prefix,known_labels,missing):
+    """Recover a label removed in review only at an unchanged, unique anchor.
+
+    The exact adjacent text (up to 48 characters on either side) must still
+    exist once in the reviewed body. No semantic matching, guessing, or dummy
+    labels are permitted. Require a fully valid result before accepting it.
+    """
+    try:
+        original=clean_body(draft)
+        lint_body(original,prefix,known_labels)
+    except GenerationError:
+        return None
+    if original==body:
+        return None
+    recovered=body
+    # Don't restore labels from comments, nor place labels in comments.
+    for name in missing:
+        matches=[m for m in LABEL.finditer(original) if m.group(1)==name]
+        if len(matches)!=1 or name not in LABEL.findall(visible_latex(original)):
+            return None
+        match=matches[0]
+        before=original[max(0,match.start()-48):match.start()]
+        after=original[match.end():match.end()+48]
+        anchor=before+after
+        if len(anchor.strip())<24 or not before.strip() or not after.strip() or "%" in anchor:
+            return None
+        if recovered.count(anchor)!=1:
+            return None
+        pos=recovered.index(anchor)+len(before)
+        # A match inside a TeX comment is not a valid anchor.
+        if name in LABEL.findall(visible_latex(recovered)):
+            return None
+        recovered=recovered[:pos]+match.group()+recovered[pos:]
+    try:
+        lint_body(recovered,prefix,known_labels)
+    except GenerationError:
+        return None
+    return recovered
+
+def reference_repair_prompt(prompt,body,prefix,known_labels,missing):
+    actual=LABEL.findall(visible_latex(body))
+    previous=list(dict.fromkeys(known_labels))
+    # Include actual existing keys, not a guessed theorem-number mapping.
+    # Bound the list for long books; existing referenced keys take priority.
+    referenced=set(REFERENCE.findall(visible_latex(body)))
+    relevant=[name for name in previous if name in referenced]
+    others=[name for name in previous if name not in referenced][-120:]
+    return (
+        prompt+"\nResolve ONLY the undefined LaTeX references listed below. "
+        "Keep mathematical content, hypotheses, proofs, and existing valid labels. "
+        "For each missing key, use a correct existing label only if its target is "
+        "established by the supplied context. If the intended theorem/equation is "
+        "actually present in this unit, attach the missing label at that exact target. "
+        "Otherwise restate the needed mathematical fact with justification instead "
+        "of a numbered reference. Never invent a target, add dummy labels, or leave "
+        "unresolved references. Return the complete corrected LaTeX body.\n"
+        "Missing keys: "+json.dumps(list(missing),ensure_ascii=False)+"\n"
+        "Labels declared in this body: "+json.dumps(actual,ensure_ascii=False)+"\n"
+        "Available external labels: "+json.dumps(relevant+others,ensure_ascii=False)+"\n"
+        "Required new-label prefix: "+(prefix or "(none)")+"\n"
+        "Existing body:\n"+body
+    )
+
 def reviewed_unit(ai, prompt, prefix, known_labels):
     """Draft, critique and revise; bounded repair attempts for structural errors."""
     mode=ACTIVE.get()
+    if prefix:
+        prompt+="\nActual required new-label prefix for this response: "+prefix+" (overrides any earlier prefix). Do not reference labels that are not declared in this body or known from completed units. Use prose for dependencies without known labels."
     draft = ai.generate(prompt+("\n"+guidance(mode) if mode=="fast" else ""), phase="Writing mathematics")
     candidate=draft
+    declared=LABEL.findall(visible_latex(draft))
+    preserve=("\nPreserve these existing draft label keys at their correct mathematical targets: "+json.dumps(declared,ensure_ascii=False)) if declared else ""
     if mode!="fast":
         review = (
             prompt + "\nIndependently review the draft below. Check assumptions, definitions, "
             "algebra, signs, domains, boundary cases, proof gaps, counterexamples, notation "
             "and LaTeX syntax. Correct errors rather than endorsing them. If a claim cannot "
             "be justified, say so in the document. Preserve the requested scope and rigor. "
-            "Return the complete corrected LaTeX body, not review notes.\nDRAFT:\n" + draft
+            "Return the complete corrected LaTeX body, not review notes."+preserve+"\nDRAFT:\n" + draft
         )
         candidate = review_generate(ai,review,phase="Reviewing proofs and calculations")
     if mode=="deep":
@@ -545,12 +621,20 @@ def reviewed_unit(ai, prompt, prefix, known_labels):
             "Check theorem hypotheses, quantifiers, domain restrictions, logical implications, "
             "counterexamples and unsupported inferences. Correct warranted issues, preserve "
             "valid mathematics and all required labels, and explicitly acknowledge unresolved "
-            "claims. Return the complete corrected raw LaTeX body.\nCANDIDATE:\n"+candidate,
+            "claims. Return the complete corrected raw LaTeX body.\nPreserve these current label keys at their correct mathematical targets: "+json.dumps(LABEL.findall(visible_latex(candidate)),ensure_ascii=False)+"\nCANDIDATE:\n"+candidate,
             phase="Checking proof obligations")
-    for attempt in range(3):
+    for attempt in range(4):
         try:
             body = clean_body(candidate)
-            labels = lint_body(body, prefix, known_labels)
+            try:
+                labels = lint_body(body, prefix, known_labels)
+            except UndefinedReferences as missing:
+                restored=restore_unchanged_label_anchors(draft,body,prefix,known_labels,missing.names)
+                if restored is None:
+                    raise
+                body=restored
+                labels=lint_body(body,prefix,known_labels)
+                stage("Restored unchanged LaTeX label anchor")
             failures, warning = verified_claims(ai, body)
             if failures:
                 raise GenerationError("Exact mathematical checks failed: " + "; ".join(failures))
@@ -558,13 +642,32 @@ def reviewed_unit(ai, prompt, prefix, known_labels):
         except OutputTruncated:
             raise
         except GenerationError as exc:
-            if attempt == 2:
-                raise GenerationError(f"Could not repair unit {prefix}: {exc}") from exc
-            candidate = ai.generate(
-                prompt + "\nCorrect this LaTeX body. Validation error: " + str(exc)
-                + "\nReturn the complete corrected body.\n" + candidate,
-                phase="Repairing mathematical LaTeX"
-            )
+            # Only reference failures get the additional recovery budget.
+            # Other structural/math failures retain the established 3 attempts.
+            if isinstance(exc,UndefinedReferences):
+                if attempt>=3:
+                    raise GenerationError(f"Could not repair unit {prefix or '(revision)'}: {exc}. "
+                                          "Completed units remain checkpointed; repeat the same request to resume.") from exc
+                if attempt==2:
+                    stage("Regenerating section with self-contained dependencies")
+                    candidate=ai.generate(
+                        prompt+"\nRewrite this unit from scratch with complete mathematical content. "
+                        "Avoid optional numbered cross-references. Restate any necessary theorem or "
+                        "assumption accurately with justification. Do not invent or drop required "
+                        "mathematical material. Any remaining reference must have an actual declared "
+                        "target. Return the complete raw LaTeX body.",
+                        phase="Recovering section references")
+                else:
+                    candidate=ai.generate(reference_repair_prompt(prompt,body,prefix,known_labels,exc.names),
+                                          phase="Repairing unresolved LaTeX references")
+                continue
+            if attempt>=2:
+                raise GenerationError(f"Could not repair unit {prefix or '(revision)'}: {exc}") from exc
+            candidate=ai.generate(
+                prompt+"\nCorrect this LaTeX body. Validation error: "+str(exc)
+                +"\nReturn the complete corrected body.\n"+candidate,
+                phase="Repairing mathematical LaTeX")
+
 
 def adaptive_unit(ai, prompt, prefix, known_labels, depth=0):
     """Split a truncated unit into complementary ordered parts without changing its ID."""
@@ -977,7 +1080,12 @@ def _generate_document(ai, request, directory):
         if entries:
             memory += "\nRelevant mathematical ledger (grounded excerpts):\n" + relevant_memory(entries, leaf["title"] + " " + leaf["scope"])
         prompt = section_prompt(request, plan, index, memory)
-        body, new_labels = adaptive_unit(ai, prompt, f"s{index + 1}:", labels)
+        try:
+            body, new_labels = adaptive_unit(ai, prompt, f"s{index + 1}:", labels)
+        except (GenerationError,KeyboardInterrupt):
+            message(f"Checkpoint retained: {len(bodies)}/{len(leaves)} completed units. "
+                    "Repeat the same request with unchanged model, mode, context and reference sources to resume.","yellow",error=True)
+            raise
         new_entries = []
         if len(leaves) > 1:
             try:
