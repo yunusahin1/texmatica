@@ -16,7 +16,7 @@ class RevisionError(ValueError):
 # These are lexical checks, not a TeX interpreter or compiler.
 SCAN = re.compile(r"%[^\r\n]*|\\(?:begin|end)\s*\{[^{}]+\}|\\[A-Za-z@]+|\\[^A-Za-z@]|[{}]")
 DOCUMENT = re.compile(r"\\(begin|end)\s*\{document\}")
-HEADING = re.compile(r"\\(chapter|section|subsection|subsubsection)\*?[ \t]*(?:\[[^\]\r\n]*\][ \t]*)?\{([^\r\n]*)\}")
+HEADING = re.compile(r"\\(chapter|section|subsection|subsubsection)\*?[ \t]*(?:\[[^\]\r\n]*\][ \t]*)?\{")
 LABEL = re.compile(r"\\label\s*\{([^{}]+)\}")
 REF = re.compile(r"\\(?:ref|eqref|pageref|autoref)\s*\{([^{}]+)\}")
 
@@ -34,12 +34,33 @@ def split_document(source, allow_includes=False):
         raise RevisionError("Revision currently supports standalone .tex files, not multi-file projects.")
     return source[:start], body, source[end:]
 
+def heading_at(body,start):
+    match=HEADING.match(body,start)
+    if not match:
+        return None
+    depth=1
+    pos=match.end()
+    while pos<len(body) and body[pos] not in "\r\n":
+        ch=body[pos]
+        if ch=="\\":
+            pos+=2
+            continue
+        if ch=="{":
+            depth+=1
+        elif ch=="}":
+            depth-=1
+            if depth==0:
+                return match.group(1),body[match.end():pos].strip()[:180]
+        pos+=1
+    return None
+
 def split_blocks(body):
     """Split at top-level headings, retaining every source character."""
     boundaries = [0]
     headings = ["Front matter / unsectioned text"]
     chapter = ""
     section = ""
+    subsection = ""
     depth = 0
     environments = []
     for m in SCAN.finditer(body):
@@ -57,15 +78,16 @@ def split_blocks(body):
             if env and environments and environments[-1] == env.group(1):
                 environments.pop()
         elif not depth and not environments:
-            heading = HEADING.match(body, m.start())
+            heading = heading_at(body,m.start())
             if heading:
-                level, title = heading.groups()
-                title = title.rsplit("}", 1)[0].strip()[:180]
-                if level == "chapter":
-                    chapter, section = title, ""
-                elif level == "section":
-                    section = title
-                context = " / ".join(dict.fromkeys(x for x in (chapter, section, title) if x))
+                level,title=heading
+                if level=="chapter":
+                    chapter,section,subsection=title,"",""
+                elif level=="section":
+                    section,subsection=title,""
+                elif level=="subsection":
+                    subsection=title
+                context=" / ".join(dict.fromkeys(x for x in (chapter,section,subsection,title) if x))
                 if m.start() == 0:
                     headings[0] = context
                 else:
@@ -215,17 +237,26 @@ def explicit_section_removal(request,blocks):
     if not match:
         return set()
     name=match.group(1).strip().strip("\"'").casefold()
-    matches=[b for b in blocks if b["id"]>=0 and (b["title"].casefold()==name or b["title"].split(" / ")[-1].casefold()==name)]
+    # Match only actual heading commands, not arbitrary text or continuation
+    # titles. Descendants are found by heading depth, including split blocks.
+    levels={"chapter":0,"section":1,"subsection":2,"subsubsection":3}
+    headings=[]
+    for i,b in enumerate(blocks):
+        if b["id"]<0:
+            continue
+        text=b["text"].lstrip()
+        heading=heading_at(text,0)
+        if heading:
+            level,title=heading
+            catalog=re.sub(r" \((?:continued|long paragraph)\)$","",b["title"])
+            headings.append((i,level,title,catalog))
+    matches=[h for h in headings if h[2].casefold()==name or h[3].casefold()==name]
     if len(matches)!=1:
         return set()
-    target=matches[0]
-    chosen={target["id"]}
-    prefix=target["title"]+" / "
-    for block in blocks[blocks.index(target)+1:]:
-        if block["title"].startswith(prefix):
-            chosen.add(block["id"])
-        else:
-            break
+    start,level,_,_=matches[0]
+    stop=next((i for i,l,_,_ in headings if i>start and levels[l]<=levels[level]),len(blocks))
+    chosen={b["id"] for b in blocks[start:stop] if b["id"]>=0}
+
     return chosen
 
 def restore_revision(checkpoint, blocks):
@@ -380,7 +411,7 @@ def _revise_document(ai, source_path, request, review, write, in_place=False, *,
         chosen, completed = restore_revision(checkpoint, blocks)
     else:
         chosen, completed = (remove_ids or select_blocks(ai, request, blocks)), []
-    if any(len(b["text"]) > 10000 for b in blocks if b["id"] in chosen):
+    if any(len(b["text"]) > 10000 for b in blocks if b["id"] in chosen and b["id"] not in remove_ids):
         raise RevisionError("A selected indivisible paragraph or preamble is too long for safe revision.")
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
     def save():
