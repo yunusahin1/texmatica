@@ -567,7 +567,7 @@ def audit_comments(issues):
     return "\n".join(lines) + "\n"
 
 def compile_revision(ai, request, prefix, blocks, suffix, chosen):
-    """Compile revised source in Docker and repair only explicitly selected blocks."""
+    """Compile revised source in isolation and repair only explicitly selected blocks."""
     from revision import labels, preserve_spacing
     if not compiler_available():
         return "".join(b["text"] for b in blocks), compiler_comments(
@@ -746,7 +746,7 @@ def compiler_review(ai, request, plan, bodies):
     if not compiler_available():
         return bodies, ["Isolated compiler not available; LaTeX was structurally checked only."
                         + (" Requested page count is approximate, not measured." if plan.get("target_pages") else "")]
-    stage("Checking LaTeX in an isolated compiler")
+    stage("Checking LaTeX in isolated local TeX Live or Docker")
     bodies = list(bodies)
     for attempt in range(3):
         source = assemble(plan, bodies)

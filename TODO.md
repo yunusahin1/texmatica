@@ -9,6 +9,8 @@
 
 ## P0 — Reliability and quality
 
+- [x] Prefer installed system LuaLaTeX on Linux with Bubblewrap isolation; Docker fallback; setup diagnostics and real local compiler integration workflow.
+
 - [x] Automatically publish a matching PDF after creation and revision, transfer binary output from the isolated compiler, retain source on failure, and support /compile retry.
 
 - [x] Respect explicit short page targets with a one-unit plan, prose budget, page count diagnostics and bounded optional compiler-assisted resizing; invalidate old page-target checkpoint plans.

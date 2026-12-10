@@ -8,8 +8,8 @@ Ask for any mathematics document, get editable LaTeX and a compiled PDF. Uses lo
 
 Install Python 3.9+ and Ollama, then run:
 
-    git clone https://github.com/yunusahin1/tutorial-cli.git
-    cd tutorial-cli
+    git clone https://github.com/yunusahin1/texmatica.git
+    cd texmatica
     python -m pip install .
 
 Download the model:
@@ -151,28 +151,38 @@ include paths and in-place multi-file editing are not supported.
 Selection and review are model-based; verify edits and compile trusted source
 yourself. Automatic compilation requires the isolated compiler setup below.
 
-## Automatic PDF compilation (one-time compiler setup)
+## Automatic PDF compilation
 
-Install and start Docker, then build the PDF-capable compiler image once from the repository root (also required if you used the older validation-only image):
+On Linux, TeXMatica automatically prefers the installed LuaLaTeX engine inside
+a Bubblewrap sandbox. If you already have texlive-full, you do not need to
+install another TeX distribution or build a Docker image. On Debian/Ubuntu,
+install the small sandbox package if it is missing:
+
+    sudo apt install bubblewrap
+
+Check that both lualatex and bwrap are on PATH. The system must permit Bubblewrap
+user namespaces. Standard system TeX Live installations under /usr or /bin are
+supported; installations entirely under a user's home directory are not mounted.
+The sandbox has no network, project files or home directory, and uses private
+temporary storage, read-only system TeX files, shell escape disabled, process
+resource limits and a wall-clock timeout.
+
+Docker remains a fallback on Linux and other supported platforms. If local
+isolation is unavailable, install/start Docker and build the compiler once:
 
     docker build -f docker/Dockerfile -t tutorial-cli-tex:pdf-v1 .
 
-Creation and revision automatically detect this image and compile generated TeX in an
-unprivileged, network-disabled, resource-limited container with no host mounts.
-It attempts to repair identifiable section-level compiler errors (selected blocks
-only during revision); otherwise it
-keeps the .tex and prints/comments a warning. The Docker image uses LuaLaTeX with Noto Serif when available. English and
-seven additional languages have localized theorem labels. Other writing systems
-may require additional fonts or typesetting packages. After creation or revision,
-the exact saved .tex source is compiled automatically and the matching .pdf is
-saved beside it, with the same filename stem. No extra generation command is
-needed. The final PDF is written atomically after successful compilation; aux
-files stay in the container. Use /compile on the active document to retry without
-regenerating it. Without the image, or if compilation fails, the source remains
-available and the terminal reports why no new PDF was saved. An existing PDF is
-preserved on failure and explicitly reported as potentially stale.
-Docker isolation is not a formal security guarantee. Never compile unknown TeX
-on the host; use a dedicated VM for higher-risk sources.
+Both backends compile automatically after creation and revision, attempt bounded
+section-level compiler repair, and save a matching PDF beside the exact final
+TeX source. The final PDF is written atomically and auxiliary files are not
+retained. Use /open PATH followed by /compile to compile an already-created file
+without calling Gemma. If neither isolated backend works, the .tex is preserved
+and the terminal explains the missing setup. Existing PDFs are preserved on
+failure and explicitly reported as potentially stale.
+
+Isolation is defense in depth, not a formal security guarantee. Untrusted
+generated TeX is never deliberately compiled outside these sandboxes. External
+project files and custom user fonts are not exposed to either compiler.
 
 Exact checks also cover rational identities/derivatives on their common domain,
 small rational matrix products, determinants, candidate linear-system solutions

@@ -1,10 +1,11 @@
-"""Optional Docker-only TeX compiler. Never invoke a host TeX executable."""
+"""Compile with Linux Bubblewrap + local TeX Live, or the isolated Docker image."""
 import os
 import re
 import shutil
 import subprocess
 import tempfile
 import uuid
+import sys
 from pathlib import Path
 from terminal_ui import stage, message, result
 
@@ -15,7 +16,7 @@ MAX_PDF_BYTES = 64 * 1024 * 1024
 class CompileError(RuntimeError):
     pass
 
-def available():
+def docker_available():
     docker = shutil.which("docker")
     if not docker:
         return False
@@ -26,7 +27,123 @@ def available():
     except (OSError, subprocess.TimeoutExpired):
         return False
 
+# Only system TeX installation paths are visible in the sandbox. No home,
+# project, credentials, host /tmp, or network is mounted.
+SYSTEM_PATHS = ("/usr", "/bin", "/sbin", "/lib", "/lib64",
+                "/etc/texmf", "/etc/fonts", "/etc/ld.so.cache",
+                "/etc/alternatives", "/var/lib/texmf", "/var/cache/fontconfig")
+
+LOCAL_SCRIPT = """set -eu
+cat > document.tex
+"$1" -no-shell-escape -interaction=nonstopmode -halt-on-error -file-line-error document.tex >&2
+"$1" -no-shell-escape -interaction=nonstopmode -halt-on-error -file-line-error document.tex >&2
+test -s document.pdf
+cat document.pdf
+"""
+
+def local_tools():
+    if not sys.platform.startswith("linux"):
+        return None
+    bwrap, engine = shutil.which("bwrap"), shutil.which("lualatex")
+    # Do not mount arbitrary user-controlled executable directories.
+    if not bwrap or not engine or Path(bwrap).name != "bwrap" or Path(engine).name != "lualatex":
+        return None
+    if not any(engine.startswith(prefix) for prefix in ("/usr/", "/bin/")):
+        return None
+    return bwrap, engine
+
+def sandbox_args(bwrap):
+    args = [bwrap, "--unshare-all", "--die-with-parent", "--new-session",
+            "--cap-drop", "ALL", "--clearenv"]
+    for path in SYSTEM_PATHS:
+        if os.path.exists(path):
+            args += ["--ro-bind", path, path]
+    args += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+             "--tmpfs", "/work", "--chdir", "/work"]
+    for key, value in {
+        "HOME": "/work", "TMPDIR": "/tmp",
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+        "TEXMFVAR": "/work/texmf-var", "TEXMFCONFIG": "/work/texmf-config",
+        "TEXMFCACHE": "/work/texmf-cache",
+        "openin_any": "p", "openout_any": "p",
+    }.items():
+        args += ["--setenv", key, value]
+    return args
+
+def local_available():
+    tools = local_tools()
+    if not tools:
+        return False
+    try:
+        # Check namespace support and whether the installed engine is usable
+        # inside the allowlisted filesystem, not just on the host PATH.
+        proc = subprocess.run(sandbox_args(tools[0]) + ["--", tools[1], "--version"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=5, check=False)
+        return proc.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+def available():
+    return local_available() or docker_available()
+
+def compiler_setup_hint():
+    if sys.platform.startswith("linux"):
+        if not shutil.which("lualatex"):
+            reason = "Local LuaLaTeX was not found on PATH. Install TeX Live (including LuaLaTeX)."
+        elif not shutil.which("bwrap"):
+            reason = "Local LuaLaTeX found; install Bubblewrap (Debian/Ubuntu: sudo apt install bubblewrap)."
+        else:
+            reason = "Local LuaLaTeX/Bubblewrap sandbox is unavailable. Check whether user namespaces are permitted."
+        return reason + " Alternatively use Docker: " + BUILD_COMMAND
+    return "Install/start Docker and build the isolated compiler: " + BUILD_COMMAND
+
+def compile_local(source, tools):
+    """Use installed LuaLaTeX, with a private tmpfs and no network or host project."""
+    bwrap, engine = tools
+    args = sandbox_args(bwrap)
+    # prlimit is inside the sandbox; it bounds CPU, address space and each
+    # output file. The overall wall-clock timeout also covers both passes.
+    args += ["--", "/usr/bin/prlimit", "--cpu=75", "--as=1610612736",
+             "--fsize=67108864", "--", "/bin/sh", "-c", LOCAL_SCRIPT, "texmatica", engine]
+    try:
+        with tempfile.TemporaryFile() as pdf_file, tempfile.TemporaryFile() as diagnostics:
+            proc = subprocess.run(args, input=source.encode("utf-8"),
+                                  stdout=pdf_file, stderr=diagnostics,
+                                  timeout=90, check=False)
+            size = diagnostics.tell()
+            diagnostics.seek(max(0, size - 16000))
+            log = diagnostics.read().decode("utf-8", errors="replace")
+            if proc.returncode != 0:
+                if log.lstrip().startswith(("bwrap:", "prlimit:")):
+                    raise CompileError("Local TeX sandbox failed: " + log[-800:])
+                return {"ok": False, "log": log, "pdf": None, "backend": "local"}
+            if not 0 < pdf_file.tell() <= MAX_PDF_BYTES:
+                raise CompileError("Local compiler produced no PDF or exceeded the size limit.")
+            pdf_file.seek(0)
+            pdf = pdf_file.read()
+            if not valid_pdf(pdf):
+                raise CompileError("Local compiler returned incomplete PDF bytes.")
+            return {"ok": True, "log": log, "pdf": pdf, "backend": "local"}
+    except subprocess.TimeoutExpired as exc:
+        raise CompileError("Local TeX compilation timed out.") from exc
+    except OSError as exc:
+        raise CompileError(str(exc)) from exc
+
 def compile_source(source):
+    """Prefer sandboxed local TeX Live; retain Docker as a portable fallback."""
+    if local_available():
+        tools = local_tools()
+        if tools:
+            try:
+                return compile_local(source, tools)
+            except CompileError:
+                if not docker_available():
+                    raise
+    return compile_docker(source)
+
+def compile_docker(source):
     """Compile via stdin, no host mounts, no network, no shell escape, bounded resources.
 
     Requires a trusted locally built image. Docker isolation is not a formal security
@@ -97,13 +214,13 @@ def publish_pdf(source_path):
     """Compile exactly the saved source, then atomically publish its sibling PDF.
 
     Keep a previous PDF on failure but explicitly warn that it may be stale.
-    Never run a host TeX command, and never claim success without PDF bytes.
+    Never run unisolated TeX, and never claim success without PDF bytes.
     """
     source_path = Path(source_path)
     destination = source_path.with_suffix(".pdf")
     try:
         if not available():
-            raise CompileError("Isolated PDF compiler unavailable. Install/start Docker and build the image from the repository: " + BUILD_COMMAND)
+            raise CompileError(compiler_setup_hint())
         stage("Compiling final PDF")
         source = source_path.read_bytes()
         outcome = compile_source(source.decode("utf-8"))
@@ -112,7 +229,8 @@ def publish_pdf(source_path):
         if source_path.read_bytes() != source:
             raise CompileError("Source changed during compilation; retry /compile.")
         write_pdf(destination, outcome.get("pdf"))
-        result(f"PDF: {destination}")
+        backend = outcome.get("backend", "docker")
+        result(f"PDF: {destination} ({'local TeX Live' if backend == 'local' else 'Docker'})")
         return destination
     except (CompileError, OSError, ValueError) as exc:
         message(f"Warning: PDF not updated. LaTeX source retained at {source_path}. {exc}", "yellow", error=True)

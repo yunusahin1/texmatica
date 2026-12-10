@@ -28,9 +28,10 @@ class ExtendedTests(unittest.TestCase):
         self.assertEqual(error_unit(source, "./document.tex:3: Undefined control sequence."), 0)
         self.assertIsNone(error_unit(source, "./document.tex:1: Undefined control sequence."))
 
+    @patch("texcheck.local_available", return_value=False)
     @patch("texcheck.shutil.which", return_value="/usr/bin/docker")
     @patch("texcheck.subprocess.run")
-    def test_no_host_mount_or_network(self, run, which):
+    def test_no_host_mount_or_network(self, run, which, local):
         def fake_run(args, **kwargs):
             if "run" in args:
                 kwargs["stdout"].write(b"%PDF-1.5\nmock\n%%EOF\n")
