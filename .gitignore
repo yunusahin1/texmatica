@@ -9,3 +9,6 @@ benchmark-results/
 .tutorial-session.json
 
 .texmatica-model.json
+
+# Imported homework and reference documents may be private.
+imports/
