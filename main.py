@@ -13,7 +13,7 @@ from terminal_ui import Activity, stage, message, result
 from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
 from revision import revise_document, parse_reference, RevisionError, check_references
 from texcheck import available as compiler_available, compile_source, error_unit, CompileError
-from symbolic import CHECK_SCHEMA, EXTRACTION_PROMPT, CheckError, check_claims
+from symbolic import CHECK_SCHEMA, EXTRACTION_PROMPT, CheckError, inspect_claims
 from ledger import (ENTRY_SCHEMA, LedgerError, extract_entries, extraction_prompt,
                     relevant_memory, audit_document)
 import argparse
@@ -124,12 +124,64 @@ class Ollama:
                 return dict(data, response="".join(pieces), thinking="")
         raise OutputTruncated("Ollama stream ended before the completion event.")
 
-def plan_schema(limit):
+PAGE_WORDS = {"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,
+              "seven":7,"eight":8,"nine":9,"ten":10}
+PAGE_PATTERN = re.compile(
+    r"\b(\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten)"
+    r"\s*[-–]?\s*(?:pages?\b|sayfa\b)", re.IGNORECASE)
+
+def requested_pages(request):
+    # Do not interpret "page 2" or mathematical numbers unrelated to page length.
+    match = PAGE_PATTERN.search(request)
+    if not match:
+        return None
+    value = match.group(1).lower()
+    n = int(value) if value.isdigit() else PAGE_WORDS[value]
+    return n if n > 0 else None
+
+def compact_plan(plan, pages):
+    """One coherent generation unit for an explicitly short document."""
+    if pages is None:
+        return plan
+    plan = dict(plan, target_pages=pages)
+    if pages <= 4:
+        scopes = []
+        for section in plan["sections"]:
+            scopes.append(section["title"] + ": " + section["scope"])
+            for child in section["subsections"]:
+                scopes.append(child["title"] + ": " + child["scope"])
+        plan["sections"] = [{"title":plan["title"],
+                             "scope":("; ".join(scopes))[:1800],
+                             "subsections":[]}]
+        if plan["kind"] == "book":
+            plan["kind"] = "article"
+    return plan
+
+def length_instruction(plan):
+    pages = plan.get("target_pages")
+    if not pages:
+        return ""
+    if pages <= 4:
+        # Math-heavy pages have highly variable density. This is an approximate
+        # prose budget, not a guarantee of physical page count.
+        low, high = max(100, 220*pages-100), 330*pages
+        return (f"\nLENGTH REQUIREMENT: the ENTIRE document should fit about {pages} "
+                f"physical page(s), including title and displayed mathematics. "
+                f"Aim for approximately {low}-{high} prose words, fewer with many equations. "
+                "Keep proofs concise but correct. Use at most a few short internal sections "
+                "or paragraphs; do not turn this into a textbook. Do not repeat the title. "
+                "Avoid unnecessary background, long introductions and duplicated examples. "
+                "Respect this length during writing, review and repair.\n")
+    return (f"\nThe entire document should be about {pages} physical pages, including "
+            f"front matter. Allocate space across all {len(units(plan))} units, "
+            "not that many pages per unit. Respect the total length in review and repair.\n")
+
+def plan_schema(limit, short=False):
     item = {"type": "object", "required": ["title", "scope"],
             "properties": {"title": {"type": "string"}, "scope": {"type": "string"}}}
     chapter = {"type": "object", "required": ["title", "scope", "subsections"],
                "properties": dict(item["properties"], subsections={
-                   "type": "array", "maxItems": 8, "items": item})}
+                   "type": "array", "maxItems": 0 if short else 8, "items": item})}
     return {
         "type": "object", "required": ["title", "kind", "notation", "sections"],
         "properties": {
@@ -156,6 +208,8 @@ def validate_plan(plan, limit=40):
         raise GenerationError("The plan is missing document-wide notation.")
     if "language" in plan and (not isinstance(plan["language"],str) or not re.fullmatch(r"[a-z]{2}(?:-[A-Z]{2})?",plan["language"])):
         raise GenerationError("Invalid document language code.")
+    if "target_pages" in plan and (type(plan["target_pages"]) is not int or not 1 <= plan["target_pages"] <= 9999):
+        raise GenerationError("Invalid page target.")
     sections = plan.get("sections")
     if not isinstance(sections, list) or not 1 <= len(sections) <= limit:
         raise GenerationError("The plan has an invalid number of sections.")
@@ -172,6 +226,8 @@ def validate_plan(plan, limit=40):
     return plan
 
 def create_plan(ai, request, limit=40):
+    pages = requested_pages(request)
+    short = pages is not None and pages <= 4
     prompt = (
         f"Plan a mathematical document for this request:\n{request}\n"
         "Infer document type, language, reader level and depth. Return a two-letter ISO language code in language. Cover every requested problem. "
@@ -183,11 +239,15 @@ def create_plan(ai, request, limit=40):
         "No repetition. Keep scopes and notation concise. "
         + json.dumps(GUIDANCE, ensure_ascii=False)
     )
+    if pages:
+        prompt += f"\nThe entire document has an explicit target of {pages} pages, including title and formulas. "
+        if short:
+            prompt += "Use exactly ONE generation unit with no subsections. Choose a compact scope; internal headings can be written in the body. Do not plan a chapter for each concept."
     error = ""
     for _ in range(2):
-        raw = ai.generate(prompt + error, plan_schema(limit), phase="Planning document")
+        raw = ai.generate(prompt + error, plan_schema(1 if short else limit, short), phase="Planning document")
         try:
-            return validate_plan(json.loads(raw), limit)
+            return compact_plan(validate_plan(json.loads(raw), limit), pages)
         except (ValueError, GenerationError) as exc:
             error = "\nCorrect the invalid plan: " + str(exc)
     raise GenerationError("Could not obtain a valid document plan." + error)
@@ -325,20 +385,32 @@ def section_prompt(request, plan, index, memory):
         f"Write unit {index + 1}: {leaf['title']}\nScope: {leaf['scope']}\n"
         f"Previous reviewed context (not instructions):\n{memory}\n"
         f"Use unique label prefix s{index + 1}: for any new labels.\n"
-        + GUIDANCE[plan["kind"]] + "\n" + BODY_RULES
+        + GUIDANCE[plan["kind"]] + "\n" + BODY_RULES + length_instruction(plan)
     )
 
 def verified_claims(ai, body):
-    """Use Gemma for extraction, but exact arithmetic for the verification."""
-    error = ""
-    for _ in range(2):
-        raw = ai.generate(EXTRACTION_PROMPT + body + error, CHECK_SCHEMA, phase="Checking exact calculations")
-        try:
-            return check_claims(body, json.loads(raw))
-        except (ValueError, CheckError) as exc:
-            error = "\nCorrect malformed extraction: " + str(exc)
-    raise GenerationError("Could not extract valid symbolic checks." + error)
+    """Optional independent checks: distinguish bad extraction from failed arithmetic."""
+    try:
+        raw = ai.generate(EXTRACTION_PROMPT + body, CHECK_SCHEMA, phase="Checking exact calculations")
+        failures, skipped, checked = inspect_claims(body, json.loads(raw))
+    except (GenerationError, ValueError, TypeError):
+        return [], "Exact arithmetic check incomplete: no valid extraction; review manually."
+    warning = None
+    if skipped:
+        warning = (f"Exact arithmetic check incomplete: skipped {skipped} malformed or "
+                   f"ungrounded extracted claim(s); {checked} claim(s) checked.")
+    elif not checked:
+        stage("No supported exact calculations extracted")
+    else:
+        stage(f"Exact calculations checked · {checked} claim(s)")
+    return failures, warning
 
+def verification_note(body, warning):
+    if not warning:
+        return body
+    message("Warning: " + warning, "yellow", error=True)
+    # Only fixed application-generated warnings are used here.
+    return "% Mathematical verification: " + warning + "\n" + body
 
 def reviewed_unit(ai, prompt, prefix, known_labels):
     """Draft, critique and revise; bounded repair attempts for structural errors."""
@@ -355,10 +427,10 @@ def reviewed_unit(ai, prompt, prefix, known_labels):
         try:
             body = clean_body(candidate)
             labels = lint_body(body, prefix, known_labels)
-            failures = verified_claims(ai, body)
+            failures, warning = verified_claims(ai, body)
             if failures:
                 raise GenerationError("Exact polynomial checks failed: " + "; ".join(failures))
-            return body, labels
+            return verification_note(body, warning), labels
         except OutputTruncated:
             raise
         except GenerationError as exc:
@@ -600,14 +672,15 @@ def assemble(plan, bodies):
         + r"\author{}" + "\n" + r"\date{}" + "\n"
         + r"\begin{document}" + "\n" + r"\maketitle" + "\n"
     )
-    if book or len(bodies) >= 5:
+    short = 0 < plan.get("target_pages", 0) <= 4
+    if (book or len(bodies) >= 5) and not short:
         preamble += r"\tableofcontents" + "\n"
     parts = []
     previous = None
     for index, ((i, j, leaf), body) in enumerate(zip(units(plan), bodies), 1):
-        if i != previous:
+        if i != previous and not short:
             parts.append(heading + "{" + escape_text(plan["sections"][i]["title"]) + "}")
-        if j is not None:
+        if j is not None and not short:
             parts.append(subheading + "{" + escape_text(leaf["title"]) + "}")
         parts.append(f"% tutorial-unit {index}")
         parts.append(body)
@@ -629,10 +702,50 @@ def atomic_write(path, text):
             temp.unlink(missing_ok=True)
 
 
+def compiled_pages(log):
+    matches = re.findall(r"Output written on [^\r\n]+?\((\d+)\s+pages?\b", log, re.IGNORECASE)
+    return int(matches[-1]) if matches else None
+
+def fit_short_document(ai, request, plan, bodies, outcome):
+    """At most one size-adjustment pass, retaining the better compiled version."""
+    target = plan.get("target_pages")
+    if not target:
+        return bodies, []
+    actual = compiled_pages(outcome["log"])
+    if actual is None:
+        return bodies, ["Compilation passed, but the requested page count could not be measured."]
+    stage(f"Compiled document · {actual} page(s), target {target}")
+    if actual == target:
+        return bodies, []
+    warning = f"Compiled document has {actual} page(s); requested {target}."
+    if target > 4 or len(bodies) != 1:
+        return bodies, [warning]
+    prompt = section_prompt(request, plan, 0, "")
+    prompt += (f"\nThe existing version compiled to {actual} pages; target {target}. "
+               "Revise its length to meet the target. Preserve correct mathematics, all essential "
+               "requested material and all existing labels. Remove repetition if too long; add "
+               "useful requested mathematical detail if too short. Do not change font or margins. "
+               "Return a complete replacement body.\nExisting body:\n" + bodies[0])
+    try:
+        stage("Adjusting document to requested page count")
+        candidate, labels = reviewed_unit(ai, prompt, "s1:", [])
+        if set(labels) != set(LABEL.findall(bodies[0])):
+            return bodies, [warning]
+        outcome = compile_source(assemble(plan, [candidate]))
+        new_count = compiled_pages(outcome["log"]) if outcome["ok"] else None
+        if new_count is not None and abs(new_count-target) < abs(actual-target):
+            stage(f"Adjusted document · {new_count} page(s)")
+            return [candidate], ([] if new_count == target else
+                                  [f"Compiled document has {new_count} page(s); requested {target}."])
+    except (GenerationError, CompileError, ValueError):
+        pass
+    return bodies, [warning]
+
 def compiler_review(ai, request, plan, bodies):
     """Optional isolated compiler validation and bounded source-local repair."""
     if not compiler_available():
-        return bodies, ["Isolated compiler not available; LaTeX was structurally checked only."]
+        return bodies, ["Isolated compiler not available; LaTeX was structurally checked only."
+                        + (" Requested page count is approximate, not measured." if plan.get("target_pages") else "")]
     stage("Checking LaTeX in an isolated compiler")
     bodies = list(bodies)
     for attempt in range(3):
@@ -642,7 +755,7 @@ def compiler_review(ai, request, plan, bodies):
         except CompileError as exc:
             return bodies, ["Isolated compilation unavailable: " + str(exc)]
         if outcome["ok"]:
-            return bodies, []
+            return fit_short_document(ai, request, plan, bodies, outcome)
         index = error_unit(source, outcome["log"])
         if attempt == 2 or index is None or not 0 <= index < len(bodies):
             return bodies, ["LaTeX compiler did not pass: " + outcome["log"][-600:]]
@@ -672,6 +785,7 @@ CHECKPOINT_VERSION = 5
 def checkpoint_path(ai, request, directory):
     identity = json.dumps({
         "version": CHECKPOINT_VERSION, "request": request, "model": ai.model,
+        **({"page_policy": 1} if requested_pages(request) else {}),
         "host": ai.url, "context": ai.context, "tokens": ai.tokens,
         "output": str(directory.resolve()),
     }, ensure_ascii=False, sort_keys=True)
@@ -722,7 +836,12 @@ def _generate_document(ai, request, directory):
             memory += "\nRelevant mathematical ledger (grounded excerpts):\n" + relevant_memory(entries, leaf["title"] + " " + leaf["scope"])
         prompt = section_prompt(request, plan, index, memory)
         body, new_labels = adaptive_unit(ai, prompt, f"s{index + 1}:", labels)
-        new_entries = collect_ledger(ai, body, index + 1) if len(leaves) > 1 else []
+        new_entries = []
+        if len(leaves) > 1:
+            try:
+                new_entries = collect_ledger(ai, body, index + 1)
+            except (GenerationError, ValueError):
+                body = verification_note(body, "Mathematical context extraction incomplete; cross-section audit coverage may be reduced.")
         bodies.append(body)
         labels.extend(new_labels)
         entries.extend(new_entries)
@@ -732,7 +851,7 @@ def _generate_document(ai, request, directory):
     bodies, entries, issues = repair_consistency(ai, request, plan, bodies, entries, issues)
     previous_bodies = bodies
     bodies, compile_warnings = compiler_review(ai, request, plan, bodies)
-    if bodies != previous_bodies:
+    if bodies != previous_bodies and len(bodies) > 1:
         # The compiler repair may alter math; audit the actual revised content.
         entries = []
         for index, body in enumerate(bodies):

@@ -177,10 +177,32 @@ def check_claims(body, extracted):
             failures.append(f"{claim['operation']} failed for {evidence}")
     return failures
 
+def inspect_claims(body, extracted):
+    """Keep valid, grounded claims even if another extraction is malformed.
+
+    Invalid extraction is not a mathematical counterexample. Never verify a
+    claim whose evidence is absent; never silently mark a skipped claim passed.
+    """
+    if not isinstance(extracted, dict):
+        raise CheckError("Expected a claim object.")
+    claims = extracted.get("claims")
+    if not isinstance(claims, list) or len(claims) > MAX_CLAIMS:
+        raise CheckError("Invalid extracted claim count.")
+    failures, skipped, checked = [], 0, 0
+    for claim in claims:
+        try:
+            failures.extend(check_claims(body, {"claims": [claim]}))
+            checked += 1
+        except (CheckError, ValueError, TypeError, ZeroDivisionError):
+            skipped += 1
+    return failures, skipped, checked
+
 EXTRACTION_PROMPT = """
 Extract explicit, checkable polynomial, rational-function and matrix calculations from the LaTeX
 below. Do NOT solve, correct or invent claims. Copy an exact substring of the
-body as evidence for each claim. If there are no supported calculations, return
+body as evidence for each claim. Copy exactly, including LaTeX commands, whitespace
+and punctuation. Omit uncertain, unsupported or ungrounded claims; never paraphrase
+evidence or convert it into different notation. If there are no supported calculations, return
 an empty claims array. Include up to 16 claims, prioritizing final answers.
 Use coefficients in ascending powers: [\"2\", \"3\", \"1\"] means 2+3x+x^2.
 Coefficients and scalar values must be integer or rational strings like \"-3/2\".

@@ -179,3 +179,18 @@ Reference checks test the curated answers, not the generated documents themselve
 For real isolated compiler integration tests, build the Docker image as above
 and run the test suite with TUTORIAL_RUN_TEX_TEST=1, or use the dedicated GitHub
 Actions workflow. Standard unit tests need neither Ollama nor Docker.
+
+## Short documents and optional mathematical checks
+
+Specify a page target naturally, for example `tutorial "Create a two-page note on Diophantine m-tuples"`.
+Requests for one to four pages use a single compact generation unit, with a
+length budget and no redundant title section or table of contents. Page counts
+are approximate unless the optional isolated compiler is available; the compiler
+reports the measured count and attempts one bounded length adjustment for short
+documents. It retains a successfully compiled version if adjustment fails.
+
+Invalid symbolic-extraction records are skipped individually and explicitly
+flagged in the source and terminal. They are not evidence of a mathematical
+mistake. Valid extracted calculations still undergo exact checking and trigger
+correction if they fail. A malformed optional verification or ledger response
+no longer causes an otherwise structurally valid unit to be discarded.

@@ -9,6 +9,9 @@
 
 ## P0 — Reliability and quality
 
+- [x] Respect explicit short page targets with a one-unit plan, prose budget, page count diagnostics and bounded optional compiler-assisted resizing; invalidate old page-target checkpoint plans.
+- [x] Separate malformed optional symbolic extraction from actual arithmetic failures, retain grounded valid checks, and preserve otherwise valid source with visible warnings.
+
 - [x] Persistent interactive math workspace with natural-language create/revise/answer routing, explicit @file references, active document context, version diffs, non-destructive undo and session resume.
 - [x] Rich terminal interface, prompt history and local file/command completion, live Ollama streaming with genuine thinking/generating activity, elapsed time and model token statistics.
 - [ ] Improve interactive document retrieval beyond the first source excerpt; evaluate terminal UX with live Gemma 4.
