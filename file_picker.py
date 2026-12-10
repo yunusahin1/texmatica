@@ -104,7 +104,15 @@ def local_windows_document(name):
         mapped=windows_to_wsl(name)
     except ValueError:
         mapped=None
-    if mapped is not None and mapped.is_file():
+    # A mapped Windows file can resolve to a virtual/cache filename with a
+    # different extension. In that case preserve the selected name through
+    # the byte bridge instead of handing an unsupported path to the importer.
+    try:
+        usable=(mapped is not None and mapped.is_file() and
+                mapped.resolve().suffix.lower()==suffix)
+    except (OSError,RuntimeError):
+        usable=False
+    if usable:
         yield mapped
         return
     limit=document_limit(suffix)

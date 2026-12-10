@@ -272,12 +272,19 @@ class Workspace:
 
     def attach(self,path,copy=False):
         path=checked_document(path)
-        if len(self.attachments)>=MAX_FILES and (copy or path not in self.attachments):
+        # A moved/deleted reference must not poison a newly imported document.
+        # Change session state only after the new file has been validated/copied.
+        remaining=[p for p in self.attachments if p.is_file()]
+        missing=[p for p in self.attachments if p not in remaining]
+        if len(remaining)>=MAX_FILES and (copy or path not in remaining):
             raise SessionError("At most four attachments. Use /detach to clear them.")
         if copy:
             path=import_document(path,self.root)
+        self.attachments=remaining
         if path not in self.attachments:
             self.attachments.append(path)
+        for old in missing:
+            message("Removed unavailable attachment: "+terminal_text(old), "yellow")
         self.active=None
         self.versions=[]
         self.save()
@@ -375,6 +382,13 @@ class Workspace:
         explicit=list(dict.fromkeys(checked_document(self.input_path(str(p))) for p in refs))
         context_paths=explicit or list(self.attachments)
         source=explicit[0] if explicit else self.active or (context_paths[0] if context_paths else None)
+        # Check local references before asking the model to route the request.
+        # Never silently answer a question without an expected attachment.
+        for path in dict.fromkeys(([source] if source else [])+context_paths):
+            try:
+                checked_document(path)
+            except ValueError as exc:
+                raise SessionError(f"{exc} Use /detach to clear unavailable attachments, or /import to select the file again.") from exc
         readonly=bool(source and (source.suffix.lower()!=".tex" or is_imported(source,self.root) or source in self.attachments))
         if not request:
             if len(explicit)>1:
