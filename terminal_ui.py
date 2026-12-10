@@ -269,11 +269,11 @@ class TaskView:
         style = "red" if self.failed else "yellow" if self.cancelled or self.warnings else "green"
         if not self.failed and not self.cancelled and self.warnings:
             title = "Completed with notices"
-        header = Text.assemble((title, "bold "+style),
-                               (f"  ·  {elapsed}  ·  {self.model_calls} model calls", "dim"))
+        header = Text.assemble((title, "bold "+style), (f"  ·  {elapsed}", "dim"))
+        stats = f"  {self.model_calls} model " + ("call" if self.model_calls == 1 else "calls")
         if self.has_tokens:
-            header.append(f"  ·  {self.tokens:,} generated tokens", style="dim")
-        rows = [header]
+            stats += f"  ·  {self.tokens:,} generated tokens"
+        rows = [header, Text(stats, style="dim")]
         for value in sorted(self.artifacts, key=lambda s: s.startswith("PDF:")):
             kind, sep, name = value.partition(":")
             rows.append(Text.assemble(("  " + kind + (":" if sep else ""), "bold"),
