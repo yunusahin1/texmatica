@@ -18,10 +18,10 @@ from model_management import (model_metadata, effective_context, validate_contex
                               review_generate, generation_metrics, telemetry, loaded_models, estimate_prompt_tokens)
 from publication import STYLES, choose_style, style_preamble, diagram_preamble, bibliography_preamble, external_diagram_command
 from terminal_ui import Activity, stage, message, result, check_cancelled
-from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
+from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, explicit_script_language, QualityError
 from revision import revise_document, parse_reference, RevisionError, check_references, heading_at
 from texcheck import available as compiler_available, compile_source, error_unit, CompileError, publish_pdf, compiler_diagnostic, startup_failure
-from symbolic import CheckError, extraction_spec, inspect_claims, literal_equalities
+from symbolic import CheckError, extraction_spec, inspect_claims, literal_equalities, literal_symbolic_claims
 from ledger import (ENTRY_SCHEMA, LedgerError, extract_entries, extraction_prompt,
                     relevant_memory, audit_document)
 import argparse
@@ -70,7 +70,7 @@ class Ollama:
         self.reviewer = None
         self.capabilities = {}
         self.prompt_samples = {}
-        self.exact_checks = {"direct":0,"extracted":0,"skipped":0,"failures":0,"unavailable":0}
+        self.exact_checks = {"direct":0,"symbolic":0,"extracted":0,"skipped":0,"failures":0,"unavailable":0}
 
     def list_models(self):
         """Read locally registered Ollama models without loading or pulling them."""
@@ -293,6 +293,13 @@ def compact_plan(plan, pages):
 def focus_single_problem(plan,request):
     """Keep the steps of a short, explicitly requested problem together."""
     text=user_request(request).strip()
+    if plan["kind"]=="book" and re.search(r"\b(?:compact|concise)\b",text,re.I):
+        for chapter in plan["sections"]:
+            if chapter["subsections"]:
+                scopes=[child["title"]+": "+child["scope"] for child in chapter["subsections"]]
+                chapter["scope"]=(chapter["scope"]+"; "+"; ".join(scopes))[:2600]
+                chapter["subsections"]=[]
+        return plan
     if (plan.get("target_pages") or plan["kind"] in ("book","homework")
             or len(text)>260 or not re.match(
                 r"(?:differentiate|integrate|minimize|maximize|prove|derive|find|solve|give a (?:rigorous )?.{0,22}proof)\b",
@@ -397,6 +404,8 @@ def create_plan(ai, request, limit=40):
     prompt+="\nGeneration approach: "+guidance(initial_mode)
     if initial_mode=="long":
         prompt+=" Plan narrowly scoped units in prerequisite order; separate substantial proofs from broad surveys. Avoid redundant sections."
+    if re.search(r"\b(?:compact|concise)\b",user_request(request),re.I):
+        prompt+=" For a compact book, plan one unit per chapter. Include requested proofs, examples and exercises in each chapter scope."
     if pages:
         prompt += f"\nThe entire document has an explicit target of {pages} pages, including title and formulas. "
         if short:
@@ -410,6 +419,9 @@ def create_plan(ai, request, limit=40):
             continue
         try:
             plan=focus_single_problem(compact_plan(validate_plan(json.loads(raw),limit),pages),request)
+            language=explicit_script_language(user_request(request))
+            if language:
+                plan["language"]=language
             plan["publication_style"]=choose_style(request,plan)
             plan["effort"]=resolve_mode(request,plan)
             return plan
@@ -538,6 +550,9 @@ invent numerical data. Use booktabs rules for tables; break long displayed
 equations with aligned or split; avoid forced page breaks and excessive decoration.
 Use theorem, lemma, proposition, corollary, definition, example, remark,
 exercise, solution, proof, align, equation, cases and matrix appropriately.
+Use numbered equation or align environments for labels, with one label per
+numbered row.
+Inside a proof use bold text for transitions instead of sectioning commands.
 The solution environment takes no arguments. Use \label{key} to declare
 a label and \ref{key} to refer to it.
 Use TeX commands for math symbols, escape special text characters, close all
@@ -581,14 +596,19 @@ def verified_claims(ai, body):
     direct_failures, direct_checked = literal_equalities(body)
     if direct_checked:
         stage(f"Direct numerical equalities checked · {direct_checked}")
+    symbolic_failures,checked_literals=literal_symbolic_claims(body)
+    direct_failures+=symbolic_failures
+    if checked_literals:
+        stage(f"Literal symbolic claims checked · {len(checked_literals)}")
     counts=getattr(ai,"exact_checks",None)
     if isinstance(counts,dict):
         counts["direct"]+=direct_checked
+        counts["symbolic"]+=len(checked_literals)
         counts["failures"]+=len(direct_failures)
     try:
         prompt, schema = extraction_spec(body)
         raw = ai.generate(prompt + body, schema, phase="Checking exact calculations")
-        failures, skipped, checked = inspect_claims(body, json.loads(raw))
+        failures, skipped, checked = inspect_claims(body,json.loads(raw),checked_literals=checked_literals)
     except (GenerationError, ValueError, TypeError):
         if isinstance(counts,dict):
             counts["unavailable"]+=1
@@ -603,7 +623,7 @@ def verified_claims(ai, body):
         warning = (f"Exact-check coverage limited: {direct_checked} direct numerical equalities and "
                    f"{checked} model-extracted claims checked; skipped {skipped} unreliable extraction(s). "
                    "This does not establish a mathematical error; review remaining claims manually.")
-    elif not checked and not direct_checked:
+    elif not checked and not direct_checked and not checked_literals:
         stage("No supported exact calculations extracted")
     elif checked:
         stage(f"Exact calculations checked · {checked} extracted claim(s)")
@@ -962,6 +982,7 @@ PREAMBLE = r"""
 \else
 \usepackage{fontspec}
 \IfFontExistsTF{Noto Serif}{\setmainfont{Noto Serif}}{\setmainfont{Latin Modern Roman}}
+\tracinglostchars=3
 \fi
 \usepackage[margin=1in]{geometry}
 \usepackage{amsmath,amssymb,amsthm,mathtools,bm}
@@ -980,6 +1001,26 @@ PREAMBLE = r"""
 \newenvironment{solution}{\par\noindent\textbf{Solution.}\ }{\par}
 \setlength{\parskip}{0.4em}
 """
+
+def number_labelled_displays(body):
+    """Make a generated display referencable when it contains a label."""
+    def number(match):
+        environment,contents=match.groups()
+        visible=visible_latex(contents)
+        if not LABEL.search(visible) or re.search(r"\\tag\b",visible):
+            return match.group()
+        return r"\begin{"+environment+"}"+contents+r"\end{"+environment+"}"
+    return re.sub(r"\\begin\s*\{(equation|align|gather|multline)\*\}(.*?)\\end\s*\{\1\*\}",
+                  number,body,flags=re.S)
+
+def proof_headings_as_text(body):
+    """Keep headings inside the amsthm proof list as paragraphs of text."""
+    def normalize(match):
+        text=re.sub(r"\\(?:chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?"
+                    r"[ \t]*\{([^{}\r\n]+)\}",r"\\par\\noindent\\textbf{\1}\\par",match[2])
+        return match[1]+text+match[3]
+    return re.sub(r"(\\begin\s*\{proof\}(?:\[[^\]\n]*\])?)(.*?)(\\end\s*\{proof\})",
+                  normalize,body,flags=re.S)
 
 def assemble(plan, bodies):
     book = plan["kind"] == "book"
@@ -1016,7 +1057,7 @@ def assemble(plan, bodies):
         # A bare generated label in brackets is emitted as ordinary TeX text
         # by our argument-free solution environment. Keep actual label commands.
         body = re.sub(r"(\\begin\s*\{solution\})[ \t]*\[s\d+:[\w:.-]+\]", r"\1", body)
-        parts.append(body)
+        parts.append(proof_headings_as_text(number_labelled_displays(body)))
         parts.append("% tutorial-end-unit")
         previous = i
     return preamble + "\n\n".join(parts) + "\n" + r"\end{document}" + "\n"

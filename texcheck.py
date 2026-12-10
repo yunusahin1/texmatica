@@ -156,10 +156,9 @@ def prefers_pdftex(source):
 
 def startup_failure(log):
     lower = log.lower()
-    return ("luaotfload" in lower and any(s in lower for s in
-            ("fatal error", "stack traceback", "writable cache", "fontloader", "module"))) or any(
+    return bool(re.search(r"luaotfload[^\n]*(?:fatal error|\|\s*error\s*:)",lower)) or any(
             s in lower for s in ("can't find the format file", "cannot find the format",
-                                 "bwrap:", "prlimit:", "no writable cache"))
+                                 "bwrap:", "prlimit:", "no writable cache","no writeable cache"))
 
 def unicode_failure(log):
     lower = log.lower()
@@ -169,6 +168,9 @@ def unicode_failure(log):
 def compiler_diagnostic(log, limit=900):
     """Keep the first useful error rather than only the final TeX traceback."""
     lines = log.splitlines()
+    for i,line in enumerate(lines):
+        if re.match(r"\s*(?:\S+\.tex:\d+:|! )",line) and "Fatal error occurred" not in line:
+            return "\n".join(lines[i:i+5])[:limit]
     for i,line in enumerate(lines):
         if re.search(r"(?i)(fatal error|error:|^!|cannot |can't |no writable cache|attempt to |not found|bwrap:|prlimit:)", line):
             if "no output PDF file" in line or "Fatal error occurred" in line:

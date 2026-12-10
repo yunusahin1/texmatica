@@ -229,6 +229,44 @@ def exact_number(expression):
     return visit(node.body)
 
 MATH_SPANS = re.compile(r"(?<!\\)\$\$([^$]+)\$\$|(?<!\\)\$([^$\n]+)\$|\\\((.*?)\\\)|\\\[(.*?)\\\]",re.S)
+LITERAL_DERIVATIVE = re.compile(r"\bthe derivative of \$([^$\n]+)\$ is \$([^$\n]+)\$",re.I)
+LITERAL_IDENTITY = re.compile(r"\bfor all (?:real )?\$x\$[, ]+\$([^$\n=]+)=([^$\n=]+)\$",re.I)
+
+def elementary_tex(text):
+    text=re.sub(r"\\(sin|cos|exp)\s*\^\s*(?:\{([0-8])\}|([0-8]))\s*\(([xyz])\)",
+                lambda m:f"{m[1]}({m[4]})^{m[2] or m[3]}",text)
+    text=re.sub(r"\\(sin|cos|exp)\s*(?=\()",r"\1",text)
+    text=re.sub(r"\^\{(-?[0-8])\}",r"^\1",text)
+    text=text.replace(r"\cdot","*").replace(r"\times","*")
+    return re.sub(r"(?<=\d)\s*(?=[xyz])","*",text).strip()
+
+def literal_symbolic_claims(body):
+    """Check narrowly recognized, complete TeX claims without model extraction."""
+    if not engine_available():
+        return [],[]
+    failures,checked=[],[]
+    source=re.sub(r"(?<!\\)%[^\n]*","",body)
+    for pattern,kind in ((LITERAL_DERIVATIVE,"derivative"),(LITERAL_IDENTITY,"identity")):
+        for match in pattern.finditer(source):
+            if len(checked)>=4:
+                return failures,checked
+            preceding=source[max(0,match.start()-80):match.start()].rsplit(".",1)[-1]
+            if re.search(r"\b(?:not|false|mistake|incorrect|wrong)\b",preceding,re.I):
+                continue
+            left,right=map(elementary_tex,match.groups())
+            if re.search(r"(?<![A-Za-z])[yz](?![A-Za-z])",left+" "+right):
+                continue
+            try:
+                status=run("symbolic_"+kind,left,right)["status"]
+            except SymbolicError:
+                continue
+            if status=="inconclusive":
+                continue
+            evidence=match.group()
+            checked.append((kind,evidence))
+            if status=="refuted":
+                failures.append("literal symbolic "+kind+" failed for "+evidence)
+    return failures,checked
 
 def literal_equalities(body):
     """Independently check fully numeric displayed/inline equalities.
@@ -268,11 +306,13 @@ def check_claims(body, extracted):
         grounded = grounded_excerpt(body, evidence)
         if grounded is None:
             raise CheckError("Claim evidence must be an exact excerpt of the reviewed body.")
+        if re.match(r"^[\s&]*=",grounded):
+            raise CheckError("A continuation row alone does not establish both sides of an equality.")
         if not verify_claim(claim):
             failures.append(f"{claim['operation']} failed for {evidence}")
     return failures
 
-def inspect_claims(body, extracted):
+def inspect_claims(body, extracted, *, checked_literals=()):
     """Keep valid, grounded claims even if another extraction is malformed.
 
     Invalid extraction is not a mathematical counterexample. Never verify a
@@ -285,6 +325,12 @@ def inspect_claims(body, extracted):
         raise CheckError("Invalid extracted claim count.")
     failures, skipped, checked = [], 0, 0
     for claim in claims:
+        if isinstance(claim,dict):
+            evidence=grounded_excerpt(body,claim.get("evidence"))
+            if evidence and any(claim.get("operation") in (kind,"rational_"+kind,"symbolic_"+kind)
+                                and (evidence in literal or literal in evidence)
+                                for kind,literal in checked_literals):
+                continue
         try:
             failures.extend(check_claims(body, {"claims": [claim]}))
             checked += 1
@@ -301,6 +347,8 @@ evidence or convert it into different notation. If there are no supported calcul
 an empty claims array. Include up to 16 claims, prioritizing final answers. Avoid pure numerical equalities (checked separately),
 Diophantine definitions with symbolic parameters, tuple existence claims, or
 proof statements. Do not force an extraction when no supported calculation exists.
+For aligned calculations, copy the complete equality. A continuation row starting with &= is
+not sufficient evidence by itself.
 Use coefficients in ascending powers: [\"2\", \"3\", \"1\"] means 2+3x+x^2.
 Coefficients and scalar values must be integer or rational strings like \"-3/2\".
 Only extract calculations that can be faithfully expressed this way:

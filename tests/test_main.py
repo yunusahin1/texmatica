@@ -24,6 +24,29 @@ def fake_ai(responses):
     return ai
 
 class MathDocumentTests(unittest.TestCase):
+    def test_compact_book_keeps_each_chapter_scope_together(self):
+        ai=fake_ai([json.dumps(PLAN)])
+        plan=main.create_plan(ai,"Write a compact book on linear algebra.")
+        self.assertEqual(len(main.units(plan)),2)
+        self.assertIn("Definitions",plan["sections"][0]["scope"])
+        self.assertIn("Examples of vector spaces",plan["sections"][0]["scope"])
+
+    def test_proof_transitions_do_not_use_sectioning_inside_the_list(self):
+        text=(r"\paragraph{Setup}\begin{proof}\subsection*{Step}"+"\n"
+              r"Body.\end{proof}\paragraph{After}")
+        fixed=main.proof_headings_as_text(text)
+        self.assertIn(r"\begin{proof}\par\noindent\textbf{Step}\par",fixed)
+        self.assertIn(r"\end{proof}\paragraph{After}",fixed)
+
+    def test_generated_displays_with_labels_are_numbered(self):
+        source=(r"\begin{align*}x &= 2\label{s1:x}\end{align*}"
+                r"\begin{equation*}y=3\end{equation*}"
+                r"\begin{equation*}z=4\tag{A}\label{s1:z}\end{equation*}")
+        fixed=main.number_labelled_displays(source)
+        self.assertIn(r"\begin{align}x &= 2\label{s1:x}\end{align}",fixed)
+        self.assertIn(r"\begin{equation*}y=3\end{equation*}",fixed)
+        self.assertIn(r"\begin{equation*}z=4\tag{A}\label{s1:z}\end{equation*}",fixed)
+
     def test_assembly_keeps_one_matching_leading_heading_and_label(self):
         plan={"title":"Proof","kind":"notes","notation":"",
               "sections":[{"title":"Example","scope":"An example","subsections":[]}]}

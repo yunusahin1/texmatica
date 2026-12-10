@@ -88,6 +88,8 @@
   under archive names, and resume interrupted PDF publication without regenerating
   its completed TeX.
 - [x] Cross-platform CI installation, CLI and unit tests on Linux, macOS and Windows (Python 3.9/3.12).
+  All four jobs passed for the initial roadmap implementation after the Windows
+  CRLF regression was fixed.
 - [x] Add interruption coverage for planning, writing, critique, exact checks,
   ledger extraction, compilation and publication. Host-specific recovery and
   consistency-repair interruption cases still merit further testing.
@@ -136,7 +138,15 @@ Keep the CLI unchanged while improving internals.
   and failed compilation.
 - [x] Suppress a duplicate generated wrapper when the body already opens with
   the same heading. Retain the body's heading and label.
-- [ ] Measure exact-check extraction fidelity against labelled mathematical claims.
+- [x] Measure a six-claim extraction smoke set. The live model inverted the
+  two derivative judgments and skipped the two trigonometric examples.
+  The exact numerical checks were correct. Added direct checks for the four
+  recognized derivative and trigonometric specimens, which then passed against
+  the independent reference judgments.
+- [ ] Measure extraction fidelity against a larger labelled claim corpus.
+- [x] Recover benchmark-generated PDFs affected by starred labelled displays
+  and sectioning inside proofs. Recompiled the optimization, least-squares
+  and Chinese outputs in the isolated compiler while retaining the originals.
 - [ ] Expand live revision and repetition evaluation to long documents,
   both installed models, and multilingual homework.
 

@@ -5,6 +5,17 @@ import main
 from quality import homework_coverage, bibliography_issues, QualityError, unresolved_obligations
 
 class QualityTests(unittest.TestCase):
+    def test_explicit_script_request_overrides_an_omitted_plan_language(self):
+        plan={"title":"Calculus","kind":"notes","notation":"",
+              "sections":[{"title":"Derivative","scope":"Example","subsections":[]}]}
+        ai=Mock()
+        ai.generate.return_value=json.dumps(plan)
+        for request, language in (("请用中文写一页讲义","zh"),("اكتب نصا باللغة العربية","ar")):
+            with self.subTest(language=language):
+                selected=main.create_plan(ai,request)
+                self.assertEqual(selected["language"],language)
+                self.assertIn(r"\babelfont",main.assemble(selected,["Body."]))
+
     def test_reference_exercise_answered_across_units(self):
         ai=Mock()
         exercise="Exercise 1. Give the derivative and stationary point of x^2."

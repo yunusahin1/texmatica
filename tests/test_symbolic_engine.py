@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import Mock
 
 from main import atomic_write
-from symbolic import inspect_claims
+from symbolic import inspect_claims, literal_symbolic_claims
 from symbolic_engine import SymbolicError, available, run
 from workspace import Workspace
 
@@ -25,6 +25,16 @@ class SymbolicEngineTests(unittest.TestCase):
         self.assertEqual(result["status"], "verified")
         self.assertEqual(run("simplify", "(x^2-1)/(x-1)"),
                          {"value": "x + 1", "restricted_domain": True})
+
+    def test_recognized_tex_claims_do_not_depend_on_model_polynomial_encoding(self):
+        text=r"The derivative of $x^2$ is $2x$. For all real $x$, $\sin^2(x)+\cos^2(x)=2$."
+        failures,checked=literal_symbolic_claims(text)
+        self.assertEqual(len(checked),2)
+        self.assertEqual(len(failures),1)
+        self.assertIn("identity",failures[0])
+        claim={"operation":"derivative","evidence":"The derivative of $x^2$ is $2x$",
+               "p":["1","0","0"],"q":["2","0"]}
+        self.assertEqual(inspect_claims(text,{"claims":[claim]},checked_literals=checked),([],0,0))
 
     def test_rejects_unsafe_or_unbounded_syntax(self):
         for value in ("__import__('os')", "eval(x)", "x.__class__", "x^10000", "[x for x in y]", "0^-1"):

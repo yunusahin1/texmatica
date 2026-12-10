@@ -92,6 +92,13 @@ class LocalCompilerTests(unittest.TestCase):
         self.assertFalse(texcheck.prefers_pdftex(r"\usepackage{fontspec}"))
         self.assertFalse(texcheck.prefers_pdftex("Линейная алгебра"))
 
+    def test_font_cache_notice_does_not_hide_a_document_error(self):
+        log=("luaotfload | db : Font names database not found, generating new one.\n"
+             "./document.tex:78: Improper \\prevdepth.\n"
+             "./document.tex:78:  ==> Fatal error occurred, no output PDF file produced!")
+        self.assertFalse(texcheck.startup_failure(log))
+        self.assertTrue(texcheck.compiler_diagnostic(log).startswith("./document.tex:78"))
+
 @unittest.skipUnless(os.getenv("TEXMATICA_RUN_LOCAL_TEX_TEST")=="1","optional real local TeX integration")
 class LocalIntegrationTests(unittest.TestCase):
     def test_real_local_pdf(self):

@@ -161,6 +161,14 @@ SCRIPT_PREAMBLES={
 """,
 }
 ENGLISH=("Theorem","Lemma","Proposition","Corollary","Definition","Example","Exercise","Remark","Solution")
+
+def explicit_script_language(request):
+    if re.search(r"\b(?:in|using)\s+(?:simplified\s+)?Chinese\b|(?:用|以)(?:简体)?(?:中文|汉语)",request,re.I):
+        return "zh"
+    if re.search(r"\b(?:in|using)\s+Arabic\b|باللغة\s+العربية|بالعربية",request,re.I):
+        return "ar"
+    return None
+
 def localized_preamble(preamble, language, book):
     lang=language.lower().split("-")[0]
     labels=LABELS.get(lang)
