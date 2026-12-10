@@ -8,6 +8,7 @@ from pathlib import Path
 
 import requests
 from locks import exclusive, LockError
+from workspace import Workspace
 from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
 from revision import revise_document, parse_reference, RevisionError, check_references
 from texcheck import available as compiler_available, compile_source, error_unit, CompileError
@@ -726,8 +727,20 @@ def main(argv=None):
     parser.add_argument("request", nargs="*", help="Mathematical request (or enter it interactively).")
     parser.add_argument("-f", "--file", type=Path, help="Existing .tex file to revise.")
     parser.add_argument("--in-place", action="store_true", help="Replace the referenced file instead of making a revised copy.")
+    parser.add_argument("--continue", dest="resume_session", action="store_true", help="Resume the last interactive workspace session.")
     args = parser.parse_args(argv)
     try:
+        model = os.getenv("TUTORIAL_MODEL", "gemma4:latest")
+        host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+        ai = Ollama(model, host)
+        if args.resume_session and (args.request or args.file or args.in_place or not sys.stdin.isatty()):
+            raise GenerationError("--continue requires an interactive terminal without other arguments.")
+        if not args.request and not args.file and not args.in_place and sys.stdin.isatty():
+            def edit(client, source, request):
+                return revise_document(client, source, request, reviewed_unit, atomic_write, False,
+                                       audit=audit_revision, validate=validate_revision_checkpoint, compiler=compile_revision)
+            return Workspace(ai, generate_document, edit, atomic_write,
+                             errors=(GenerationError, LockError)).run(resume=args.resume_session)
         if args.request:
             request = " ".join(args.request)
         elif not sys.stdin.isatty():
@@ -746,9 +759,6 @@ def main(argv=None):
             raise GenerationError("Enter a mathematical topic or revision request.")
         if args.in_place and source is None:
             raise GenerationError("--in-place requires a file reference.")
-        model = os.getenv("TUTORIAL_MODEL", "gemma4:latest")
-        host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-        ai = Ollama(model, host)
         if source is not None:
             path = revise_document(ai, source, request, reviewed_unit, atomic_write, args.in_place,
                                    audit=audit_revision, validate=validate_revision_checkpoint, compiler=compile_revision)

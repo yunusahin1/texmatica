@@ -96,12 +96,12 @@ class MathDocumentTests(unittest.TestCase):
         with self.assertRaises(main.GenerationError):
             ai.generate("prompt")
 
-    @patch("main.generate_document", return_value=Path("documents/test.tex"))
-    @patch("builtins.input", return_value="Explain Taylor series")
+    @patch("main.Workspace")
     @patch("sys.stdin.isatty", return_value=True)
-    def test_interactive(self, isatty, prompt, generate):
+    def test_interactive(self, isatty, workspace):
+        workspace.return_value.run.return_value = 0
         self.assertEqual(main.main([]), 0)
-        self.assertEqual(generate.call_args.args[1], "Explain Taylor series")
+        workspace.return_value.run.assert_called_once_with(resume=False)
 
     @patch("main.generate_document", return_value=Path("documents/test.tex"))
     def test_argument(self, generate):

@@ -22,7 +22,14 @@ Start Ollama if it is not already running:
 
     tutorial
 
-Enter your request when prompted. Generation starts immediately after you submit it.
+Enter a request at the math> prompt. The interactive workspace stays open after
+each operation. Follow up naturally: ask for revisions to the active document,
+create a new document, or ask a mathematical question without modifying files.
+Use @file.tex anywhere in a prompt to select a document; quote paths with spaces.
+Revisions create a new version by default. The last session is stored locally in
+.tutorial-session.json in the current directory (recent requests and file paths).
+Use /resume or tutorial --continue to restore it; /new starts a fresh session.
+One-shot commands and piped input still work as before.
 
 Or pass the request directly:
 
@@ -65,6 +72,25 @@ See TODO.md for the quality and reliability roadmap.
 The default model is gemma4:latest. To use another locally installed Gemma 4
 variant, set the TUTORIAL_MODEL environment variable. OLLAMA_HOST can override
 the default local Ollama address.
+
+## Interactive workspace
+
+    tutorial
+    math> Create a textbook on linear algebra.
+    math> Expand the proof of the spectral theorem.
+    math> Add exercises with complete solutions.
+    math> /diff
+    math> /undo
+    math> @documents/analysis.tex Explain the main theorem.
+    math> /exit
+
+Commands: /help, /files, /open PATH, /status, /diff, /undo, /resume,
+/new and /exit. /undo selects a previous copy; it does not delete or overwrite
+files. Ctrl-C cancels the current request and preserves completed checkpoints.
+The model chooses create, revise or answer; it cannot execute shell commands or
+choose arbitrary file paths. Answers about a selected file use a bounded excerpt
+(first 10,000 characters), not whole-book retrieval. Sessions store local text
+and paths; remove .tutorial-session.json to delete the saved session.
 
 ## Revise an existing document
 

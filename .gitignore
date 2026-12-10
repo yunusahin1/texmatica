@@ -6,3 +6,4 @@ dist/
 documents/
 .tutorial-cache/
 benchmark-results/
+.tutorial-session.json
