@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from locks import exclusive
 from texcheck import publish_pdf
-from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff, TaskView, show_help, show_files, clear_screen, interactive
+from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff, TaskView, show_help, show_files, clear_screen, interactive, is_wsl, browse_documents
 
 MAX_HISTORY = 16
 REFERENCE = re.compile(r"""(?<!\S)@(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s]+?\.tex)(?=\s|$))""", re.IGNORECASE)
@@ -92,6 +92,28 @@ def open_document(path):
         raise SessionError("Select an existing .tex or .pdf file. Use /files to browse.")
     if sys.platform=="win32":
         os.startfile(str(path))
+    elif is_wsl():
+        # Windows interoperability: convert the real Linux path into a Windows
+        # drive/UNC path, then pass it as one argument, never through cmd or a shell.
+        converter=shutil.which("wslpath")
+        explorer=shutil.which("explorer.exe")
+        if converter and explorer:
+            try:
+                converted=subprocess.run([converter,"-w",str(path)],capture_output=True,
+                                         text=True,encoding="utf-8",timeout=5,check=True)
+            except (OSError,subprocess.SubprocessError) as exc:
+                raise SessionError("WSL path conversion failed: "+str(exc)) from exc
+            windows_path=converted.stdout.strip()
+            if not windows_path or "\n" in windows_path or "\r" in windows_path:
+                raise SessionError("WSL returned an invalid Windows path.")
+            subprocess.Popen([explorer,windows_path],stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+        else:
+            viewer=shutil.which("wslview")
+            if not viewer:
+                raise SessionError("Windows interoperability is unavailable. Enable WSL interop or install wslu for wslview. File: "+str(path))
+            subprocess.Popen([viewer,str(path)],stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     else:
         command="open" if sys.platform=="darwin" else "xdg-open"
         executable=shutil.which(command)
@@ -252,7 +274,11 @@ class Workspace:
                 print(HELP)
         elif command=="/files":
             files=recent_files(self.root)
-            if not show_files(self.root, files, self.active):
+            if is_wsl() and interactive() and files:
+                selected=browse_documents(self.root,files,self.active)
+                if selected is not None:
+                    open_document(selected)
+            elif not show_files(self.root, files, self.active):
                 print("\n".join(terminal_text(p) for p in files) if files else "No .tex files found.")
         elif command=="/open":
             if not arg:

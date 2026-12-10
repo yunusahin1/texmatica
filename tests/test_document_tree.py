@@ -10,7 +10,8 @@ from main import atomic_write
 from symbolic import literal_equalities, exact_number, grounded_excerpt, CheckError
 
 class DocumentTreeTests(unittest.TestCase):
-    def test_file_tree_links_and_missing_pdf(self):
+    @patch("terminal_ui.is_wsl",return_value=False)
+    def test_file_tree_links_and_missing_pdf(self, wsl):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             folder=root/"documents"
@@ -39,10 +40,11 @@ class DocumentTreeTests(unittest.TestCase):
         self.assertTrue(session.call_args.kwargs["show_frame"])
         self.assertTrue(session.call_args.kwargs["multiline"])
 
+    @patch("workspace.is_wsl",return_value=False)
     @patch("workspace.sys.platform","linux")
     @patch("workspace.shutil.which",return_value="/usr/bin/xdg-open")
     @patch("workspace.subprocess.Popen")
-    def test_open_existing_pdf_without_shell(self,popen,which):
+    def test_open_existing_pdf_without_shell(self,popen,which,wsl):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"a note.pdf"
             path.write_bytes(b"pdf")
@@ -64,6 +66,45 @@ class DocumentTreeTests(unittest.TestCase):
             ws.select(path)
             ws.command("/view")
             opener.assert_called_once_with(pdf.resolve())
+
+    @patch("terminal_ui.is_wsl",return_value=True)
+    def test_wsl_tree_does_not_emit_unsupported_links(self,wsl):
+        self.assertIsNone(file_link(Path("notes.pdf")).style.link)
+
+    @patch("workspace.is_wsl",return_value=True)
+    @patch("workspace.sys.platform","linux")
+    @patch("workspace.shutil.which",side_effect=lambda name:"/usr/bin/"+name)
+    @patch("workspace.subprocess.run")
+    @patch("workspace.subprocess.Popen")
+    def test_wsl_opens_windows_unc_path(self,popen,run,which,wsl):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"a note.pdf"
+            path.write_bytes(b"pdf")
+            windows_path=r"\\wsl.localhost\Ubuntu\home\user\a note.pdf"
+            run.return_value=Mock(stdout=windows_path+"\n")
+            open_document(path)
+            self.assertEqual(run.call_args.args[0],["/usr/bin/wslpath","-w",str(path.resolve())])
+            self.assertEqual(popen.call_args.args[0],["/usr/bin/explorer.exe",windows_path])
+            self.assertNotIn("shell",popen.call_args.kwargs)
+
+    @patch("workspace.is_wsl",return_value=True)
+    @patch("workspace.interactive",return_value=True)
+    @patch("workspace.browse_documents")
+    @patch("workspace.open_document")
+    def test_wsl_files_picker_opens_selected_file(self,opener,browse,interactive,wsl):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            source=root/"notes.tex"
+            source.write_text("math",encoding="utf-8")
+            pdf=source.with_suffix(".pdf")
+            pdf.write_bytes(b"pdf")
+            browse.return_value=pdf
+            ws=Workspace(Mock(),Mock(),Mock(),atomic_write,root)
+            ws.command("/files")
+            opener.assert_called_once_with(pdf)
+            browse.return_value=None
+            ws.command("/files")
+            opener.assert_called_once()
 
 class NumericChecksTests(unittest.TestCase):
     def test_diophantine_arithmetic(self):

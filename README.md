@@ -121,7 +121,15 @@ and whether a PDF may be older than its source. Generated files are shown as a
 folder tree at startup, after creation/revision, and via /files. Click or Ctrl+click
 file links in terminals supporting OSC 8 file hyperlinks; otherwise /view opens
 the active PDF in your default desktop viewer, or /view PATH opens a selected
-PDF or TeX source. This does not require another model call. Plain/non-TTY output is retained.
+PDF or TeX source. This does not require another model call.
+
+On WSL2, Linux file:// hyperlinks may be blocked by the Windows terminal.
+TeXMatica disables those hyperlinks in WSL and `/files` displays a mouse-enabled
+file chooser (click a file, then Open; or navigate with the keyboard).
+`/view` uses `wslpath -w` and Windows Explorer to open the PDF in the Windows
+default viewer. Windows interoperability must be enabled. `wslview` is an
+optional fallback if Explorer is not on PATH. No additional package is normally
+needed for WSL file opening. Plain/non-TTY output is retained.
 
 Commands: /help, /files, /open PATH, /status, /compile, /diff, /undo, /resume,
 /new, /last, /retry, /clear and /exit. /undo selects a previous copy; it does not delete or overwrite

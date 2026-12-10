@@ -2,6 +2,7 @@
 import os
 import re
 import sys
+import platform
 import time
 from contextvars import ContextVar
 from importlib.metadata import version, PackageNotFoundError
@@ -19,6 +20,8 @@ from rich import box
 from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 from rich.text import Text
 from prompt_toolkit import PromptSession
+from prompt_toolkit.shortcuts import radiolist_dialog
+from prompt_toolkit.filters import to_filter
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.styles import Style
@@ -132,12 +135,47 @@ def show_help():
         title="Workspace help", border_style="cyan", box=box.ROUNDED, expand=False))
     return True
 
+def is_wsl():
+    """Recognize WSL1/2 without assuming every Linux terminal runs on Windows."""
+    return sys.platform.startswith("linux") and (
+        bool(os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"))
+        or "microsoft" in platform.release().lower()
+    )
+
+def browse_documents(root, files, active=None):
+    """In-app mouse/keyboard file chooser, independent of terminal URI support."""
+    values = []
+    for relative in files:
+        source = (Path(root)/relative).resolve()
+        if not source.is_file() or source.suffix.lower()!=".tex":
+            continue
+        pdf = source.with_suffix(".pdf")
+        if pdf.is_file():
+            state = pdf_state(source,pdf)
+            values.append((pdf,safe(short_path(pdf,Path(root)))+"  [PDF"+(" · stale" if state=="stale" else "")+"]"))
+        values.append((source,safe(short_path(source,Path(root)))+"  [TeX]"))
+    if not values:
+        message("No documents available.","dim")
+        return None
+    preferred = Path(active).with_suffix(".pdf") if active else None
+    default = preferred if preferred in [p for p,_ in values] else values[0][0]
+    app = radiolist_dialog(title="Open a document",
+        text="Click a file, then Open. Or use arrow keys and Tab.",
+        ok_text="Open",cancel_text="Cancel",values=values,default=default,
+        style=Style.from_dict({"dialog":"bg:default", "dialog.body":"bg:default",
+                              "dialog frame.label":"ansicyan", "radio-selected":"ansicyan bold"}))
+    app.mouse_support = to_filter(True)
+    return app.run()
+
 def file_link(path, label=None, color="cyan"):
     """OSC 8 file URI; never interpret untrusted path text as markup."""
     path = Path(path).absolute()
     # as_uri percent-encodes spaces and control characters in the path.
+    # Windows-hosted terminals may reject Linux file:// links. Use the
+    # in-app file chooser rather than emitting a known-broken URI in WSL.
+    link = None if is_wsl() else path.as_uri()
     return Text(safe(path.name if label is None else label),
-                style=RichStyle(color=color, underline=True, link=path.as_uri()),
+                style=RichStyle(color=color, underline=bool(link), link=link),
                 overflow="fold")
 
 def pdf_state(source, pdf):
@@ -197,7 +235,8 @@ def show_files(root, files, active, *, title="Documents", limit=None):
         return True
     selected = list(files)[:limit] if limit else files
     tree = document_tree(root, selected, active, title=title)
-    hint = "Ctrl+click or click a file link · /view opens it without hyperlink support"
+    hint = ("/files to select and open files · /view opens the active PDF in Windows"
+            if is_wsl() else "Ctrl+click or click a file link · /view opens it without hyperlink support")
     if limit and len(files)>limit:
         hint += " · /files for all"
     console().print(Group(tree,Text(hint,style="dim")))
@@ -348,7 +387,8 @@ class TaskView:
             rows.append(Text("  " + first[:220] + ("…" if len(first)>220 else ""), style="yellow", overflow="fold"))
             rows.append(Text(f"  {len(self.warnings)} notice(s) · /last for details", style="dim"))
         if self.artifacts:
-            rows.append(Text("  Click a file · /view · /diff · /compile", style="dim"))
+            rows.append(Text("  /files to open a file · /view · /diff · /compile" if is_wsl() else
+                             "  Click a file · /view · /diff · /compile", style="dim"))
         self.out.print(Panel(Group(*rows), border_style=style, box=box.ROUNDED,
                              padding=(0,1), expand=False))
         if self.response is not None:
