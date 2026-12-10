@@ -12,6 +12,8 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.live import Live
 from rich.table import Table
+from rich.tree import Tree
+from rich.style import Style as RichStyle
 from rich.spinner import Spinner
 from rich import box
 from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
@@ -23,14 +25,14 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.key_binding import KeyBindings
 
 COMMANDS = ("/help", "/files", "/open", "/status", "/compile", "/diff", "/undo",
-            "/resume", "/new", "/last", "/retry", "/clear", "/exit")
+            "/resume", "/new", "/last", "/retry", "/clear", "/view", "/exit")
 COMMAND_HELP = {
     "/help":"Commands and keyboard shortcuts", "/files":"Browse LaTeX documents",
     "/open":"Select a document", "/status":"Current workspace",
     "/compile":"Build active PDF", "/diff":"Compare revisions", "/undo":"Select prior version",
     "/resume":"Restore saved session", "/new":"Start a new session",
     "/last":"Detailed log of the last operation", "/retry":"Repeat the last request",
-    "/clear":"Clear screen, keep session", "/exit":"Exit TeXMatica",
+    "/clear":"Clear screen, keep session", "/view":"Open a PDF or TeX file in the desktop viewer", "/exit":"Exit TeXMatica",
 }
 ACTIVE_TASK = ContextVar("texmatica_active_task", default=None)
 
@@ -81,12 +83,15 @@ def stage(text):
     if task is None or not task.enabled:
         message("  " + str(text), "dim cyan")
 
-def result(text):
+def result(text, *, path=None):
     task = ACTIVE_TASK.get()
     if task is not None:
-        task.artifact(text)
+        task.artifact(text, path)
     if task is None or not task.enabled:
-        message("  " + str(text), "bold green")
+        if path is not None and interactive():
+            console().print(file_link(path, label=str(text), color="green"))
+        else:
+            message("  " + str(text), "bold green")
 
 def answer(text):
     task = ACTIVE_TASK.get()
@@ -127,23 +132,75 @@ def show_help():
         title="Workspace help", border_style="cyan", box=box.ROUNDED, expand=False))
     return True
 
-def show_files(root, files, active):
+def file_link(path, label=None, color="cyan"):
+    """OSC 8 file URI; never interpret untrusted path text as markup."""
+    path = Path(path).absolute()
+    # as_uri percent-encodes spaces and control characters in the path.
+    return Text(safe(path.name if label is None else label),
+                style=RichStyle(color=color, underline=True, link=path.as_uri()),
+                overflow="fold")
+
+def pdf_state(source, pdf):
+    try:
+        if not pdf.is_file():
+            return "missing"
+        return "ready" if pdf.stat().st_mtime_ns >= source.stat().st_mtime_ns else "stale"
+    except OSError:
+        return "unknown"
+
+def document_tree(root, files, active=None, *, title="Documents", include_pdf=True):
+    root = Path(root).resolve()
+    tree = Tree(Text(title, style="bold cyan"), guide_style="dim")
+    folders = {():tree}
+    seen = set()
+    for file in sorted({Path(f).absolute() if Path(f).is_absolute() else root/Path(f) for f in files},
+                       key=lambda p:str(p).casefold()):
+        if file in seen:
+            continue
+        try:
+            rel = file.relative_to(root)
+        except ValueError:
+            rel = Path(file.name)
+        parts = rel.parts
+        parent = tree
+        for index, part in enumerate(parts[:-1],1):
+            key=parts[:index]
+            if key not in folders:
+                folders[key]=parent.add(Text(safe(part)+"/",style="bold dim"))
+            parent=folders[key]
+        label = file_link(file)
+        if active is not None and file.resolve()==Path(active).resolve():
+            label.append("  active", style="dim")
+        if file.suffix.lower()==".tex":
+            pdf=file.with_suffix(".pdf")
+            state=pdf_state(file,pdf)
+            parent.add(label)
+            seen.add(file)
+            if include_pdf and pdf.is_file():
+                pdf_label=file_link(pdf,color="green" if state=="ready" else "yellow")
+                if state!="ready":
+                    pdf_label.append("  "+state,style="yellow")
+                parent.add(pdf_label)
+                seen.add(pdf)
+            elif include_pdf:
+                parent.add(Text(safe(pdf.name)+"  (not compiled)",style="dim"))
+        elif file.suffix.lower()==".pdf":
+            parent.add(file_link(file,color="green"))
+            seen.add(file)
+    return tree
+
+def show_files(root, files, active, *, title="Documents", limit=None):
     if not interactive():
         return False
-    table = Table(box=box.SIMPLE, expand=True, header_style="dim")
-    table.add_column("Document", overflow="fold")
-    table.add_column("PDF", width=10)
-    for file in files:
-        path = root / file
-        pdf = path.with_suffix(".pdf")
-        try:
-            state = "ready" if pdf.is_file() and pdf.stat().st_mtime_ns >= path.stat().st_mtime_ns else "stale" if pdf.is_file() else "missing"
-        except OSError:
-            state = "unknown"
-        label = ("• " if active == path.resolve() else "  ") + safe(file.as_posix())
-        table.add_row(Text(label, style="bold cyan" if active == path.resolve() else ""),
-                      Text(state, style={"ready":"green","stale":"yellow"}.get(state,"dim")))
-    console().print(table if files else Text("No LaTeX documents yet. Ask TeXMatica to create one.", style="dim"))
+    if not files:
+        console().print(Text("No LaTeX documents yet. Ask TeXMatica to create one.",style="dim"))
+        return True
+    selected = list(files)[:limit] if limit else files
+    tree = document_tree(root, selected, active, title=title)
+    hint = "Ctrl+click or click a file link · /view opens it without hyperlink support"
+    if limit and len(files)>limit:
+        hint += " · /files for all"
+    console().print(Group(tree,Text(hint,style="dim")))
     return True
 
 def clear_screen():
@@ -168,6 +225,7 @@ class TaskView:
         self.warnings = []
         self.events = []
         self.artifacts = []
+        self.artifact_paths = {}
         self.response = None
         self.live = None
         self.failed = False
@@ -238,8 +296,11 @@ class TaskView:
         self.note(f"{phase} · {'done' if completed else 'interrupted'} ({duration(elapsed)}"
                   + (f" · {tokens:,} tokens" if tokens is not None else "") + ")")
 
-    def artifact(self, text):
-        self.artifacts.append(safe(text).strip())
+    def artifact(self, text, path=None):
+        value=safe(text).strip()
+        self.artifacts.append(value)
+        if path is not None:
+            self.artifact_paths[value]=Path(path).absolute()
         self.note(text)
 
     def render(self):
@@ -274,16 +335,20 @@ class TaskView:
         if self.has_tokens:
             stats += f"  ·  {self.tokens:,} generated tokens"
         rows = [header, Text(stats, style="dim")]
-        for value in sorted(self.artifacts, key=lambda s: s.startswith("PDF:")):
-            kind, sep, name = value.partition(":")
-            rows.append(Text.assemble(("  " + kind + (":" if sep else ""), "bold"),
-                                      (name, "cyan")))
+        if self.artifact_paths:
+            # Only report paths explicitly supplied by the application; no parsing model text.
+            rows.append(document_tree(Path.cwd(), list(self.artifact_paths.values()),
+                                      title="Saved files", include_pdf=False))
+        for value in self.artifacts:
+            if value not in self.artifact_paths:
+                kind, sep, name = value.partition(":")
+                rows.append(Text.assemble(("  " + kind + (":" if sep else ""), "bold"), (name, "cyan")))
         if self.warnings:
             first = self.warnings[0].replace("\n"," ")
             rows.append(Text("  " + first[:220] + ("…" if len(first)>220 else ""), style="yellow", overflow="fold"))
             rows.append(Text(f"  {len(self.warnings)} notice(s) · /last for details", style="dim"))
         if self.artifacts:
-            rows.append(Text("  Continue with a follow-up request, /diff or /compile.", style="dim"))
+            rows.append(Text("  Click a file · /view · /diff · /compile", style="dim"))
         self.out.print(Panel(Group(*rows), border_style=style, box=box.ROUNDED,
                              padding=(0,1), expand=False))
         if self.response is not None:
@@ -395,18 +460,21 @@ class WorkspaceCompleter(Completer):
                     yield Completion(command, start_position=-len(before), display_meta=COMMAND_HELP[command])
             return
         match = re.search(r'(?<!\S)@(?:"([^"\n]*)|([^\s"]*))$', before)
-        opening = before.startswith("/open ")
+        opening = before.startswith(("/open ", "/view "))
         if match:
             fragment = match.group(1) if match.group(1) is not None else match.group(2)
             replace = match.group()
             marker = "@"
         elif opening:
-            fragment = before[len("/open "):].lstrip('"')
-            replace = before[len("/open "):]
+            fragment = before[6:].lstrip('"')
+            replace = before[6:]
             marker = ""
         else:
             return
-        for path in self.files():
+        paths = list(self.files())
+        if before.startswith("/view "):
+            paths += [p.with_suffix(".pdf") for p in paths if p.suffix.lower()==".tex" and p.with_suffix(".pdf").is_file()]
+        for path in paths:
             name = path.as_posix()
             if name.casefold().startswith(fragment.casefold()) or path.name.casefold().startswith(fragment.casefold()):
                 value = '"' + name + '"' if " " in name else name
@@ -429,10 +497,13 @@ class WorkspacePrompt:
                 event.current_buffer.insert_text("\n")
             self.session = PromptSession(
                 history=InMemoryHistory(), completer=WorkspaceCompleter(files),
-                multiline=True, key_bindings=keys,
+                multiline=True, show_frame=True, key_bindings=keys,
+                placeholder=[("class:placeholder", "Describe a mathematical document or ask a question…")],
+                reserve_space_for_menu=4,
                 complete_while_typing=False, enable_history_search=True,
                 style=Style.from_dict({"prompt":"bold ansicyan",
                                        "bottom-toolbar":"noreverse ansibrightblack",
+                                       "frame.border":"ansicyan", "placeholder":"ansibrightblack",
                                        "completion-menu.completion.current":"bg:ansicyan ansiblack"}))
 
     def read(self, active):

@@ -1,5 +1,6 @@
 """Exact, bounded polynomial checks. Never evaluate model-generated code."""
 import re
+import ast
 from fractions import Fraction
 
 MAX_DEGREE = 24
@@ -159,6 +160,87 @@ def verify_claim(claim):
     primitive = antiderivative(p)
     return evaluate(primitive, b) - evaluate(primitive, a) == expected
 
+def grounded_excerpt(body, evidence):
+    if not isinstance(evidence,str) or not evidence.strip() or len(evidence)>2000:
+        return None
+    if evidence in body:
+        return evidence
+    # Allow formatting-only whitespace differences. Do not strip TeX commands,
+    # normalize signs, rewrite coefficients or accept fuzzy semantic matches.
+    chunks = re.split(r"\s+", evidence.strip())
+    if len(chunks)<2:
+        return None
+    pattern = r"\s+".join(re.escape(chunk) for chunk in chunks)
+    match = re.search(pattern, body)
+    return match.group() if match else None
+
+def exact_number(expression):
+    """Parse a tiny bounded arithmetic grammar; no eval or executable code."""
+    value = expression.strip()
+    value = value.replace(r"\cdot","*").replace(r"\times","*")
+    value = value.replace(r"\left","").replace(r"\right","")
+    value = re.sub(r"\^\s*\{([0-9]{1,2})\}",r"^\1",value)
+    if len(value)>160 or not re.fullmatch(r"[0-9+\-*/^()\s]+",value):
+        raise CheckError("Unsupported numerical expression.")
+    if "**" in value or "//" in value:
+        raise CheckError("Unsupported arithmetic operator.")
+    value = value.replace("^","**")
+    try:
+        node = ast.parse(value.strip(),mode="eval")
+    except (SyntaxError,ValueError,RecursionError) as exc:
+        raise CheckError("Invalid numerical expression.") from exc
+    if sum(1 for _ in ast.walk(node))>64:
+        raise CheckError("Numerical expression too complex.")
+    def visit(n):
+        if isinstance(n,ast.Constant) and type(n.value) is int and abs(n.value)<10**32:
+            return Fraction(n.value)
+        if isinstance(n,ast.UnaryOp) and isinstance(n.op,(ast.UAdd,ast.USub)):
+            v=visit(n.operand)
+            return -v if isinstance(n.op,ast.USub) else v
+        if isinstance(n,ast.BinOp):
+            a,b=visit(n.left),visit(n.right)
+            if isinstance(n.op,ast.Add): v=a+b
+            elif isinstance(n.op,ast.Sub): v=a-b
+            elif isinstance(n.op,ast.Mult): v=a*b
+            elif isinstance(n.op,ast.Div):
+                if not b: raise CheckError("Division by zero.")
+                v=a/b
+            elif isinstance(n.op,ast.Pow):
+                if b.denominator!=1 or not 0<=b<=24 or abs(a)>10**32:
+                    raise CheckError("Exponent outside supported range.")
+                v=a**int(b)
+            else: raise CheckError("Unsupported arithmetic operation.")
+            if v.numerator.bit_length()>512 or v.denominator.bit_length()>512:
+                raise CheckError("Arithmetic size limit exceeded.")
+            return v
+        raise CheckError("Unsupported arithmetic expression.")
+    return visit(node.body)
+
+MATH_SPANS = re.compile(r"(?<!\\)\$\$([^$]+)\$\$|(?<!\\)\$([^$\n]+)\$|\\\((.*?)\\\)|\\\[(.*?)\\\]",re.S)
+
+def literal_equalities(body):
+    """Independently check fully numeric displayed/inline equalities.
+
+    Unsupported expressions and symbolic equations are not evaluated. These
+    are potential issues, not proof checking or evidence of author intent.
+    """
+    failures, checked = [], 0
+    source = re.sub(r"(?<!\\)%[^\n]*","",body)
+    for match in MATH_SPANS.finditer(source):
+        expr=next(group for group in match.groups() if group is not None).strip()
+        if "=" not in expr or len(expr)>400 or checked>=MAX_CLAIMS:
+            continue
+        try:
+            pieces=expr.split("=")
+            if not 2<=len(pieces)<=8: continue
+            values=[exact_number(piece) for piece in pieces]
+        except (CheckError,ArithmeticError,ValueError):
+            continue
+        checked+=1
+        if any(value!=values[0] for value in values[1:]):
+            failures.append("numerical equality failed for "+expr)
+    return failures, checked
+
 def check_claims(body, extracted):
     """Check exact supplied representations; extraction coverage is not guaranteed."""
     if not isinstance(extracted, dict):
@@ -171,7 +253,8 @@ def check_claims(body, extracted):
         if not isinstance(claim, dict):
             raise CheckError("Malformed claim.")
         evidence = claim.get("evidence")
-        if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 2000 or evidence not in body:
+        grounded = grounded_excerpt(body, evidence)
+        if grounded is None:
             raise CheckError("Claim evidence must be an exact excerpt of the reviewed body.")
         if not verify_claim(claim):
             failures.append(f"{claim['operation']} failed for {evidence}")
@@ -203,7 +286,9 @@ below. Do NOT solve, correct or invent claims. Copy an exact substring of the
 body as evidence for each claim. Copy exactly, including LaTeX commands, whitespace
 and punctuation. Omit uncertain, unsupported or ungrounded claims; never paraphrase
 evidence or convert it into different notation. If there are no supported calculations, return
-an empty claims array. Include up to 16 claims, prioritizing final answers.
+an empty claims array. Include up to 16 claims, prioritizing final answers. Avoid pure numerical equalities (checked separately),
+Diophantine definitions with symbolic parameters, tuple existence claims, or
+proof statements. Do not force an extraction when no supported calculation exists.
 Use coefficients in ascending powers: [\"2\", \"3\", \"1\"] means 2+3x+x^2.
 Coefficients and scalar values must be integer or rational strings like \"-3/2\".
 Only extract calculations that can be faithfully expressed this way:

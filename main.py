@@ -13,7 +13,7 @@ from terminal_ui import Activity, stage, message, result
 from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
 from revision import revise_document, parse_reference, RevisionError, check_references
 from texcheck import available as compiler_available, compile_source, error_unit, CompileError, publish_pdf, compiler_diagnostic, startup_failure
-from symbolic import CHECK_SCHEMA, EXTRACTION_PROMPT, CheckError, inspect_claims
+from symbolic import CHECK_SCHEMA, EXTRACTION_PROMPT, CheckError, inspect_claims, literal_equalities
 from ledger import (ENTRY_SCHEMA, LedgerError, extract_entries, extraction_prompt,
                     relevant_memory, audit_document)
 import argparse
@@ -390,20 +390,25 @@ def section_prompt(request, plan, index, memory):
 
 def verified_claims(ai, body):
     """Optional independent checks: distinguish bad extraction from failed arithmetic."""
+    direct_failures, direct_checked = literal_equalities(body)
+    if direct_checked:
+        stage(f"Direct numerical equalities checked · {direct_checked}")
     try:
         raw = ai.generate(EXTRACTION_PROMPT + body, CHECK_SCHEMA, phase="Checking exact calculations")
         failures, skipped, checked = inspect_claims(body, json.loads(raw))
     except (GenerationError, ValueError, TypeError):
-        return [], "Exact arithmetic check incomplete: no valid extraction; review manually."
+        return direct_failures, (f"Exact-check coverage limited: {direct_checked} direct numerical "
+                                 "equalities checked; model extraction unavailable. Review remaining math manually.")
     warning = None
     if skipped:
-        warning = (f"Exact arithmetic check incomplete: skipped {skipped} malformed or "
-                   f"ungrounded extracted claim(s); {checked} claim(s) checked.")
-    elif not checked:
+        warning = (f"Exact-check coverage limited: {direct_checked} direct numerical equalities and "
+                   f"{checked} model-extracted claims checked; skipped {skipped} unreliable extraction(s). "
+                   "This does not establish a mathematical error; review remaining claims manually.")
+    elif not checked and not direct_checked:
         stage("No supported exact calculations extracted")
-    else:
-        stage(f"Exact calculations checked · {checked} claim(s)")
-    return failures, warning
+    elif checked:
+        stage(f"Exact calculations checked · {checked} extracted claim(s)")
+    return direct_failures + failures, warning
 
 def verification_note(body, warning):
     if not warning:
@@ -921,10 +926,10 @@ def main(argv=None):
         if source is not None:
             path = revise_document(ai, source, request, reviewed_unit, atomic_write, args.in_place,
                                    audit=audit_revision, validate=validate_revision_checkpoint, compiler=compile_revision, publish=publish_pdf)
-            result(f"Revised: {path}")
+            result(f"Revised: {path}", path=path)
         else:
             path = generate_document(ai, request)
-            result(f"Created: {path}")
+            result(f"Created: {path}", path=path)
         return 0
     except (GenerationError, LockError, OSError, ValueError, EOFError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

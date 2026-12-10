@@ -4,6 +4,8 @@ import json
 import os
 import re
 import sys
+import shutil
+import subprocess
 from pathlib import Path
 from locks import exclusive
 from texcheck import publish_pdf
@@ -23,6 +25,7 @@ Workspace commands:
   /help             Show this help
   /files            List local .tex files (limited to the workspace)
   /open PATH        Set the active .tex file without modifying it
+  /view [PATH]      Open a generated PDF or TeX file in your desktop viewer
   /status           Show the active file and session status
   /compile          Compile the active file to PDF (no model request)
   /diff             Compare the active file with its preceding version
@@ -81,6 +84,22 @@ def recent_files(root, limit=80):
                 if len(files)>=limit:
                     break
     return files
+
+def open_document(path):
+    """Open an existing PDF or TeX file using the OS default application."""
+    path=Path(path).expanduser().resolve()
+    if path.suffix.lower() not in (".tex",".pdf") or not path.is_file():
+        raise SessionError("Select an existing .tex or .pdf file. Use /files to browse.")
+    if sys.platform=="win32":
+        os.startfile(str(path))
+    else:
+        command="open" if sys.platform=="darwin" else "xdg-open"
+        executable=shutil.which(command)
+        if not executable:
+            raise SessionError(f"No desktop opener ({command}) found; open this file manually: {path}")
+        subprocess.Popen([executable,str(path)],stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+    message("Opening: "+str(path),"cyan")
 
 class Workspace:
     def __init__(self, ai, create, revise, write, root=None, *, errors=()):
@@ -207,7 +226,7 @@ class Workspace:
             self.active=Path(path).resolve()
             self.versions=[self.active]
             result=str(path)
-            show_result("Created: "+terminal_text(path))
+            show_result("Created: "+terminal_text(path), path=path)
         else:
             path=self.revise(self.ai,source,request)
             if source!=self.active:
@@ -218,7 +237,7 @@ class Workspace:
             self.versions.append(self.active)
             self.versions=self.versions[-MAX_HISTORY:]
             result=str(path)
-            show_result("Revised: "+terminal_text(path))
+            show_result("Revised: "+terminal_text(path), path=path)
         self.history.append({"action":action,"request":request[:4000],"result":result[:4000]})
         self.history=self.history[-MAX_HISTORY:]
         self.save()
@@ -239,6 +258,19 @@ class Workspace:
             if not arg:
                 raise SessionError("Usage: /open PATH")
             self.select(arg.strip("\"'"))
+        elif command=="/view":
+            if arg:
+                path=Path(arg.strip("\"'")).expanduser()
+                if not path.is_absolute():
+                    path=self.root/path
+            elif self.active:
+                pdf=self.active.with_suffix(".pdf")
+                if not pdf.is_file():
+                    raise SessionError("No PDF for the active document. Run /compile first, or /view PATH for the source.")
+                path=pdf
+            else:
+                raise SessionError("No active document. Use /files or /open PATH.")
+            open_document(path)
         elif command=="/status":
             self.status()
         elif command=="/compile":
@@ -306,6 +338,12 @@ class Workspace:
         # One interactive session per workspace; one-shot operations keep their own locks.
         with exclusive(self.state_path):
             banner(self.ai.model, self.root)
+            if interactive():
+                generated=recent_files(self.root / "documents")
+                if generated:
+                    files=[Path("documents")/p for p in generated]
+                    files.sort(key=lambda p:(self.root/p).stat().st_mtime, reverse=True)
+                    show_files(self.root,files,self.active,title="Recent documents",limit=5)
             prompt = WorkspacePrompt(lambda: recent_files(self.root))
             if resume:
                 self.resume()

@@ -115,9 +115,13 @@ than printing a line for every internal request. It reports actual thinking or
 generation activity, current section, elapsed time, and notices. Completion
 shows the saved TeX/PDF paths and measured token totals when supplied by Ollama.
 Use /last to inspect the previous operation's detailed log and /retry to repeat
-the last request. Alt+Enter inserts a newline; Enter submits. /clear clears the
+the last request. The input is surrounded by a real editable terminal frame. Alt+Enter inserts a newline; Enter submits. /clear clears the
 screen without resetting the active document. /files shows PDF availability
-and whether a PDF may be older than its source. Plain/non-TTY output is retained.
+and whether a PDF may be older than its source. Generated files are shown as a
+folder tree at startup, after creation/revision, and via /files. Click or Ctrl+click
+file links in terminals supporting OSC 8 file hyperlinks; otherwise /view opens
+the active PDF in your default desktop viewer, or /view PATH opens a selected
+PDF or TeX source. This does not require another model call. Plain/non-TTY output is retained.
 
 Commands: /help, /files, /open PATH, /status, /compile, /diff, /undo, /resume,
 /new, /last, /retry, /clear and /exit. /undo selects a previous copy; it does not delete or overwrite
@@ -233,7 +237,10 @@ are approximate unless the optional isolated compiler is available; the compiler
 reports the measured count and attempts one bounded length adjustment for short
 documents. It retains a successfully compiled version if adjustment fails.
 
-Invalid symbolic-extraction records are skipped individually and explicitly
+Fully numeric inline/displayed equalities are checked directly with bounded exact
+rational arithmetic, including products plus one and square powers in Diophantine
+examples. Whitespace-only evidence differences are accepted without allowing
+invented or mathematically altered excerpts. Invalid symbolic-extraction records are skipped individually and explicitly
 flagged in the source and terminal. They are not evidence of a mathematical
 mistake. Valid extracted calculations still undergo exact checking and trigger
 correction if they fail. A malformed optional verification or ledger response

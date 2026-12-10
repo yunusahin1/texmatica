@@ -295,7 +295,7 @@ def publish_pdf(source_path):
         write_pdf(destination, outcome.get("pdf"))
         backend = outcome.get("backend", "docker")
         engine = outcome.get("engine", "TeX Live")
-        result(f"PDF: {destination} ({engine if backend == 'local' else 'Docker'})")
+        result(f"PDF: {destination} ({engine if backend == 'local' else 'Docker'})", path=destination)
         return destination
     except (CompileError, OSError, ValueError) as exc:
         message(f"Warning: PDF not updated. LaTeX source retained at {source_path}. {exc}", "yellow", error=True)
