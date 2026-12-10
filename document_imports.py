@@ -86,8 +86,10 @@ def render_pdf_page(path,page):
 
 def checked_document(path):
     path=Path(path).expanduser().resolve()
-    if path.suffix.lower() not in SUFFIXES or not path.is_file():
-        raise ValueError("Choose an existing TeX, PDF, text, DOCX, PNG or JPEG file.")
+    if not path.is_file():
+        raise ValueError(f"Document not found or not a regular file: {str(path)!r}. Use /import PATH or /attach PATH to select an existing file.")
+    if path.suffix.lower() not in SUFFIXES:
+        raise ValueError(f"Unsupported document type: {str(path)!r}. Supported extensions: "+", ".join(SUFFIXES)+".")
     limit=document_limit(path.suffix.lower())
     if path.stat().st_size>limit:
         raise ValueError(f"{path.name} exceeds the {limit//1_000_000} MB import limit.")
