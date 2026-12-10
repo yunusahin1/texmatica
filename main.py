@@ -8,6 +8,7 @@ from pathlib import Path
 
 import requests
 from locks import exclusive, LockError
+from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
 from revision import revise_document, parse_reference, RevisionError, check_references
 from texcheck import available as compiler_available, compile_source, error_unit, CompileError
 from symbolic import CHECK_SCHEMA, EXTRACTION_PROMPT, CheckError, check_claims
@@ -96,6 +97,7 @@ def plan_schema(limit):
         "type": "object", "required": ["title", "kind", "notation", "sections"],
         "properties": {
             "title": {"type": "string"},
+            "language": {"type":"string"},
             "kind": {"type": "string", "enum": KINDS},
             "notation": {"type": "string"},
             "sections": {"type": "array", "minItems": 1, "maxItems": limit,
@@ -115,6 +117,8 @@ def validate_plan(plan, limit=40):
         raise GenerationError("The plan has an unsupported document type.")
     if not isinstance(plan.get("notation"), str):
         raise GenerationError("The plan is missing document-wide notation.")
+    if "language" in plan and (not isinstance(plan["language"],str) or not re.fullmatch(r"[a-z]{2}(?:-[A-Z]{2})?",plan["language"])):
+        raise GenerationError("Invalid document language code.")
     sections = plan.get("sections")
     if not isinstance(sections, list) or not 1 <= len(sections) <= limit:
         raise GenerationError("The plan has an invalid number of sections.")
@@ -133,7 +137,7 @@ def validate_plan(plan, limit=40):
 def create_plan(ai, request, limit=40):
     prompt = (
         f"Plan a mathematical document for this request:\n{request}\n"
-        "Infer document type, language, reader level and depth. Cover every requested problem. "
+        "Infer document type, language, reader level and depth. Return a two-letter ISO language code in language. Cover every requested problem. "
         "Give a shared notation guide: symbols, definitions, assumptions, conventions and language. "
         "Choose one section and no subsections for a short question; for textbooks, create "
         "chapters with several focused subsections. Each leaf must be small enough for one response. "
@@ -190,7 +194,7 @@ theorem lemma proposition corollary definition example remark exercise solution 
 align align* aligned equation equation* gather gather* gathered multline multline*
 split cases matrix pmatrix bmatrix Bmatrix vmatrix Vmatrix smallmatrix array
 enumerate itemize description center flushleft flushright quote quotation
-tabular tabular* table figure abstract minipage
+tabular tabular* table figure abstract minipage thebibliography
 """.split())
 TOKEN = re.compile(r"\\(?:begin|end)\s*\{[^{}]+\}|\\[A-Za-z@]+|\\[^A-Za-z@]|%[^\n]*|[{}]|\$+")
 REFERENCE = re.compile(r"\\(?:ref|eqref|pageref|autoref)\s*\{([^{}]+)\}")
@@ -265,7 +269,9 @@ Use theorem, lemma, proposition, corollary, definition, example, remark,
 exercise, solution, proof, align, equation, cases and matrix appropriately.
 Use TeX commands for math symbols, escape special text characters, close all
 environments and math delimiters. Only reference labels from this unit or
-the supplied previous units. Do not invent sources. Verify mathematical steps.
+the supplied previous units. Never invent bibliography entries or citations; include
+only sources explicitly supplied by the user. Verify mathematical steps and
+explicitly identify any unresolved proof obligations.
 """
 
 def section_prompt(request, plan, index, memory):
@@ -382,6 +388,61 @@ def final_audit(ai, entries, plan):
         # Preserve the completed work, but make incomplete auditing visible.
         return [{"units": [], "message": "Consistency audit incomplete: " + str(exc)}]
 
+def repair_consistency(ai, request, plan, bodies, entries, issues):
+    """Repair later units only when re-audit reduces grounded conflicts.
+
+    Limit the repair budget and preserve all existing labels. Keep original text
+    and warnings if the re-audit is incomplete or fails to improve.
+    """
+    conflicts=[issue for issue in issues if "left" in issue and "right" in issue and len(issue["units"])==2]
+    if not conflicts:
+        return bodies, entries, issues
+    by_id={entry["id"]:entry for entry in entries}
+    revised=list(bodies)
+    updated=list(entries)
+    changed=False
+    targets=sorted({max(issue["units"])-1 for issue in conflicts})[:3]
+    for index in targets:
+        if not 0 <= index < len(revised):
+            continue
+        relevant=[issue for issue in conflicts if max(issue["units"])-1==index]
+        evidence=[{"conflict":issue["message"],"left":by_id.get(issue["left"]),
+                   "right":by_id.get(issue["right"])} for issue in relevant]
+        other_labels=[label for j,b in enumerate(revised) if j!=index for label in LABEL.findall(b)]
+        prompt=section_prompt(request,plan,index,context_memory(revised[:index],other_labels))
+        prompt+=("\nCorrect the following suspected mathematical conflicts only if warranted. "
+                 "Do not change correct mathematics to force consistency; distinguish scopes and assumptions. "
+                 "Retain every existing label and the complete section.\nGrounded audit:\n"+
+                 json.dumps(evidence,ensure_ascii=False)+"\nExisting section:\n"+revised[index])
+        try:
+            candidate, new_labels=reviewed_unit(ai,prompt,f"s{index+1}:",other_labels)
+            if set(new_labels)!=set(LABEL.findall(revised[index])) or candidate==revised[index]:
+                continue
+            trial=list(revised)
+            trial[index]=candidate
+            check_references("\n".join(trial))
+            new_entries=collect_ledger(ai,candidate,index+1)
+            revised=trial
+            updated=[e for e in updated if e["unit"]!=index+1]+new_entries
+            changed=True
+        except (GenerationError,RevisionError,ValueError):
+            continue
+    if changed:
+        checked=final_audit(ai,updated,plan)
+        if len(checked)<len(issues) and all("left" in i and "right" in i for i in checked):
+            return revised,updated,checked
+    return bodies,entries,issues
+
+def extra_quality_checks(ai,request,plan,bodies,entries):
+    issues=unresolved_obligations(entries)
+    issues.extend(bibliography_issues("\n".join(bodies)))
+    if plan["kind"]=="homework":
+        try:
+            issues.extend(homework_coverage(ai,request,bodies))
+        except (GenerationError,ValueError,QualityError) as exc:
+            issues.append({"units":[],"message":"Homework coverage audit incomplete: "+str(exc)})
+    return issues
+
 def audit_comments(issues):
     if not issues:
         return ""
@@ -451,6 +512,8 @@ def audit_revision(ai, blocks):
         except (GenerationError, ValueError) as exc:
             issues.append({"units": [unit], "message": "Ledger extraction incomplete: " + str(exc)})
     issues.extend(final_audit(ai, entries, {"notation": "Use the actual revised document's definitions and notation."}))
+    issues.extend(unresolved_obligations(entries))
+    issues.extend(bibliography_issues("\n".join(block["text"] for block in blocks)))
     if issues:
         print(f"Warning: {len(issues)} potential consistency or audit issue(s); see LaTeX comments.", flush=True)
     return audit_comments(issues)
@@ -459,9 +522,15 @@ def validate_revision_checkpoint(body, known_labels):
     lint_body(clean_body(body), None, known_labels)
 
 PREAMBLE = r"""
+\usepackage{iftex}
+\ifPDFTeX
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
+\else
+\usepackage{fontspec}
+\IfFontExistsTF{Noto Serif}{\setmainfont{Noto Serif}}{\setmainfont{Latin Modern Roman}}
+\fi
 \usepackage[margin=1in]{geometry}
 \usepackage{amsmath,amssymb,amsthm,mathtools,bm}
 \usepackage{booktabs,graphicx,enumitem}
@@ -486,6 +555,7 @@ def assemble(plan, bodies):
     heading = r"\chapter" if book else r"\section"
     subheading = r"\section" if book else r"\subsection"
     theorem_preamble = PREAMBLE.replace("{Theorem}[section]", "{Theorem}[chapter]") if book else PREAMBLE
+    theorem_preamble = localized_preamble(theorem_preamble,plan.get("language","en"),book)
     preamble = (
         r"\documentclass[11pt,a4paper]{" + docclass + "}\n" + theorem_preamble
         + r"\title{" + escape_text(plan["title"]) + "}\n"
@@ -509,18 +579,16 @@ def assemble(plan, bodies):
 
 def atomic_write(path, text):
     # A partial model response or interrupted write must not look completed.
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
-                                     dir=path.parent, delete=False, newline="") as tmp:
-        temp = Path(tmp.name)
-        try:
-            tmp.write(text)
-        except BaseException:
-            temp.unlink(missing_ok=True)
-            raise
+    temp = None
     try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                         dir=path.parent, delete=False, newline="") as tmp:
+            temp = Path(tmp.name)
+            tmp.write(text)
         os.replace(temp, path)
     finally:
-        temp.unlink(missing_ok=True)
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
 
 def compiler_review(ai, request, plan, bodies):
@@ -538,7 +606,7 @@ def compiler_review(ai, request, plan, bodies):
         if outcome["ok"]:
             return bodies, []
         index = error_unit(source, outcome["log"])
-        if attempt == 2 or index is None:
+        if attempt == 2 or index is None or not 0 <= index < len(bodies):
             return bodies, ["LaTeX compiler did not pass: " + outcome["log"][-600:]]
         # Revise only the offending unit; retain labels referenced by other units.
         other_labels = [label for j,b in enumerate(bodies) if j != index
@@ -622,6 +690,8 @@ def _generate_document(ai, request, directory):
         entries.extend(new_entries)
         saved_ledger.append(new_entries)
         atomic_write(checkpoint, json.dumps({"plan": plan, "bodies": bodies, "ledger": saved_ledger}, ensure_ascii=False))
+    issues = final_audit(ai, entries, plan)
+    bodies, entries, issues = repair_consistency(ai, request, plan, bodies, entries, issues)
     previous_bodies = bodies
     bodies, compile_warnings = compiler_review(ai, request, plan, bodies)
     if bodies != previous_bodies:
@@ -632,11 +702,12 @@ def _generate_document(ai, request, directory):
                 entries.extend(collect_ledger(ai, body, index + 1))
             except (GenerationError, ValueError):
                 compile_warnings.append(f"Consistency ledger incomplete after repair of unit {index+1}.")
+        issues = final_audit(ai, entries, plan)
     for warning in compile_warnings:
         print("Warning: " + warning, flush=True)
-    issues = final_audit(ai, entries, plan)
+    issues.extend(extra_quality_checks(ai,request,plan,bodies,entries))
     if issues:
-        print(f"Warning: {len(issues)} potential consistency issue(s); see comments in the LaTeX source.", flush=True)
+        print(f"Warning: {len(issues)} potential mathematical or coverage issue(s); see comments in the LaTeX source.", flush=True)
     directory.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-z0-9]+", "-", plan["title"].lower()).strip("-")[:64] or "mathematics"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")

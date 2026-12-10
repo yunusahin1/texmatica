@@ -1,6 +1,6 @@
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    texlive-latex-extra texlive-fonts-recommended lmodern \
+    texlive-latex-extra texlive-fonts-recommended texlive-luatex lmodern fonts-noto-core \
     && rm -rf /var/lib/apt/lists/*
 COPY docker/compile.sh /usr/local/bin/tutorial-compile
 RUN chmod 0555 /usr/local/bin/tutorial-compile

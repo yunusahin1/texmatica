@@ -47,8 +47,11 @@ may miss or mistranscribe claims; a root check does not prove completeness.
 Long documents also maintain a grounded ledger of definitions, notation,
 assumptions and theorem statements. Relevant earlier excerpts inform later
 sections. A bounded cross-section audit flags possible contradictions in the
-terminal and as comments at the top of the final .tex file. It is not an
-exhaustive consistency proof, and flagged issues require review.
+terminal and as comments at the top of the final .tex file. It attempts bounded targeted repair and accepts repairs only if a fresh audit
+reports fewer conflicts. It is not an exhaustive consistency proof, and
+remaining flagged issues require review. Homework requests receive a grounded
+coverage audit; missing answers and explicit unresolved proof obligations are
+flagged. Bibliography keys are checked but source authenticity is not verified.
 The review is not a formal proof checker or a LaTeX compiler.
 Review the mathematics and TeX before use. Compile only trusted TeX in an
 appropriate environment.
@@ -106,7 +109,9 @@ Creation and revision automatically detect this image and compiles generated TeX
 unprivileged, network-disabled, resource-limited container with no host mounts.
 It attempts to repair identifiable section-level compiler errors (selected blocks
 only during revision); otherwise it
-keeps the .tex and prints/comments a warning. No PDF is retained. Without the
+keeps the .tex and prints/comments a warning. The Docker image uses LuaLaTeX with Noto Serif when available. English and
+seven additional languages have localized theorem labels. Other writing systems
+may require additional fonts or typesetting packages. No PDF is retained. Without the
 image, structural checks still run and the CLI prints a validation warning.
 Docker isolation is not a formal security guarantee. Never compile unknown TeX
 on the host; use a dedicated VM for higher-risk sources.

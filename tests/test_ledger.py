@@ -57,12 +57,12 @@ class LedgerTests(unittest.TestCase):
         ai = Mock(model="gemma4:latest", url="http://localhost:11434/api/generate",
                   context=16384, tokens=8192)
         ai.generate.side_effect = [json.dumps(plan), a, a, '{"claims":[]}', entries(a),
-                                   b, b, '{"claims":[]}', entries(b), issue]
+                                   b, b, '{"claims":[]}', entries(b), issue, main.GenerationError("repair unavailable")]
         with tempfile.TemporaryDirectory() as tmp:
             path = main.generate_document(ai, "Explain norms", Path(tmp) / "documents")
             self.assertIn(a, ai.generate.call_args_list[5].args[0])
             self.assertIn("% Units 1, 2: Conflicting norm definitions.", path.read_text())
-            self.assertEqual(ai.generate.call_count, 10)
+            self.assertEqual(ai.generate.call_count, 11)
 
     def test_audit_failure_visible(self):
         ai = Mock()

@@ -27,7 +27,8 @@
 - [ ] Improve actual token estimation and split extremely large source prompts.
 - [x] Optional isolated Docker compiler for creation, no network or host mounts, bounded source-local compiler repair and visible failure warnings.
 - [x] Isolated compiler-assisted revision repair confined to selected blocks.
-- [ ] Validate actual compilation with representative generated documents.
+- [x] Add a real Docker compiler integration workflow with deterministic multilingual source fixtures.
+- [ ] Verify actual compilation of live Gemma 4 documents.
 - [ ] Evaluate mathematical correctness against a curated set of known solutions and proofs.
 
 ## P1 — Mathematical rigor
@@ -36,10 +37,13 @@
 - [x] Extend exact checks to rational-function identities/derivatives, small matrix products, determinants, candidate linear solutions and inverses.
 - [ ] Measure extraction coverage and fidelity against known answers; extend to other expression classes where justified.
 - [x] Add grounded definitions/theorems/assumptions/notation ledger, relevant prior-unit retrieval, checkpoint persistence, and bounded cross-unit consistency audit with visible warnings.
-- [ ] Improve audit coverage beyond overlapping subject-sorted batches; add targeted cross-unit repair and revalidation when contradictions are flagged.
-- [ ] Detect missing homework questions and unresolved proof obligations; explicitly mark unverifiable results.
-- [ ] Improve reference integrity; do not fabricate bibliographic entries.
-- [ ] Support multilingual theorem titles and Unicode text with a documented engine strategy.
+- [x] Bounded targeted cross-unit repair with preserved labels and acceptance only after a better consistency audit.
+- [ ] Improve audit coverage beyond overlapping subject-sorted batches.
+- [x] Grounded model-assisted homework coverage audit and visible explicit proof-obligation warnings.
+- [ ] Evaluate coverage recall, including solutions spread across several units.
+- [x] Flag duplicate and unresolved citation keys; restrict generated bibliographies to user-provided sources and warn that entries are not independently authenticated.
+- [x] Localized theorem/proof/front-matter labels for Turkish, German, French, Spanish, Portuguese, Russian and Greek; LuaLaTeX compiler with Unicode fonts.
+- [ ] Evaluate multilingual typesetting with other scripts and live model output.
 
 ## P2 — Long document quality and efficiency
 
