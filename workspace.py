@@ -12,7 +12,7 @@ from effort import MODES, DESCRIPTIONS, preference_scope
 from model_management import model_report, stats_report, validate_context, reviewer_name
 from retrieval import retrieve, context_budget, MAX_FILES
 from document_imports import SUFFIXES, checked_document, import_document, is_imported
-from file_picker import choose_document
+from file_picker import choose_document, windows_to_wsl
 from project_context import FILENAME, read_project, initialize, enabled_by_default, with_project
 from texcheck import publish_pdf
 from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff, TaskView, show_help, show_files, clear_screen, interactive, is_wsl, browse_documents, choose_model, UI_SINK, check_cancelled
@@ -243,16 +243,8 @@ class Workspace:
 
     def input_path(self,arg):
         value=arg.strip().strip("\"'")
-        if is_wsl() and re.match(r"^[A-Za-z]:[\\/]",value):
-            converter=shutil.which("wslpath")
-            if not converter:
-                raise SessionError("Use a WSL path such as /mnt/c/Users/... instead.")
-            try:
-                result=subprocess.run([converter,"-u",value],capture_output=True,
-                                      text=True,check=True,timeout=5)
-            except (OSError,subprocess.SubprocessError) as exc:
-                raise SessionError("Could not convert Windows path.") from exc
-            value=result.stdout.strip()
+        if is_wsl() and (re.match(r"^[A-Za-z]:[\\/]",value) or value.startswith(("\\\\","//"))):
+            return windows_to_wsl(value)
         path=Path(value).expanduser()
         return path if path.is_absolute() else self.root/path
 

@@ -449,3 +449,5 @@ Imported TeX files and non-TeX documents are reference-only. Generated solution
 documents are separate editable TeX/PDF files. Attachments persist in the
 saved session; /new clears them, without deleting the imported files.
 The model receives only relevant extracted text from explicit or attached files.
+
+Windows imports recognize both \\wsl.localhost and \\wsl$ paths in the current distribution, extended-length paths, alternate drive-path spelling, and accessible mounted drives. If conversion still fails, the error includes the selected path and conversion diagnostics. Other distributions and unmounted network shares may not be accessible from WSL.
