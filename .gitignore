@@ -7,3 +7,5 @@ documents/
 .tutorial-cache/
 benchmark-results/
 .tutorial-session.json
+
+.texmatica-model.json

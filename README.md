@@ -2,7 +2,7 @@
 
 **From mathematical ideas to rigorous documents.**
 
-Ask for any mathematics document, get editable LaTeX and a compiled PDF. Uses local Gemma 4 through Ollama.
+Ask for any mathematics document, get editable LaTeX and a compiled PDF. Uses locally installed models through Ollama.
 
 ## Install
 
@@ -86,9 +86,27 @@ and settings to continue automatically. Successful runs remove their checkpoint.
 Avoid running the same request concurrently; delete its checkpoint to start fresh.
 See TODO.md for the quality and reliability roadmap.
 
-The default model is gemma4:latest. To use another locally installed Gemma 4
-variant, set the TEXMATICA_MODEL environment variable (the former TUTORIAL_MODEL is still supported). OLLAMA_HOST can override
-the default local Ollama address.
+## Choose your model
+
+TeXMatica supports locally installed Ollama generation models, not just Gemma 4.
+At first interactive launch, choose from the models reported by your Ollama
+server (a single installed model is selected automatically). Use /model any
+time to switch, or /model NAME for an exact installed model name. The picker
+shows model name, parameter size, quantization and disk size when supplied by
+Ollama. The selection is remembered per workspace and Ollama host in
+.texmatica-model.json, and the active model appears in the input footer.
+The selector never downloads a model. Known cloud-backed entries are excluded.
+
+For a one-shot invocation, override the saved model with:
+    
+    texmatica --model MODEL_NAME "Create a one-page mathematical note."
+
+The TEXMATICA_MODEL environment variable (legacy TUTORIAL_MODEL also supported)
+overrides the saved preference, and --model takes precedence over both.
+Without a saved choice or explicit override, one-shot use defaults to
+gemma4:latest. OLLAMA_HOST overrides the Ollama address. Model quality,
+structured JSON support and memory requirements vary; embedding-only models
+cannot generate documents.
 
 ## Interactive workspace
 

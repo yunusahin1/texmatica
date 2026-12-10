@@ -28,14 +28,15 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.key_binding import KeyBindings
 
 COMMANDS = ("/help", "/files", "/open", "/status", "/compile", "/diff", "/undo",
-            "/resume", "/new", "/last", "/retry", "/clear", "/view", "/exit")
+            "/resume", "/new", "/last", "/retry", "/clear", "/view", "/model", "/exit")
 COMMAND_HELP = {
     "/help":"Commands and keyboard shortcuts", "/files":"Browse LaTeX documents",
     "/open":"Select a document", "/status":"Current workspace",
     "/compile":"Build active PDF", "/diff":"Compare revisions", "/undo":"Select prior version",
     "/resume":"Restore saved session", "/new":"Start a new session",
     "/last":"Detailed log of the last operation", "/retry":"Repeat the last request",
-    "/clear":"Clear screen, keep session", "/view":"Open a PDF or TeX file in the desktop viewer", "/exit":"Exit TeXMatica",
+    "/clear":"Clear screen, keep session", "/view":"Open a PDF or TeX file in the desktop viewer",
+    "/model":"Choose an installed Ollama model", "/exit":"Exit TeXMatica",
 }
 ACTIVE_TASK = ContextVar("texmatica_active_task", default=None)
 
@@ -117,7 +118,7 @@ def banner(model, root):
     location = Text("  " + safe(root), style="dim", overflow="fold")
     hint = Text.assemble(("  Create a document", "bold"), ("  or  ", "dim"),
                          ("@file.tex", "cyan"), ("  to revise one.", "dim"))
-    shortcuts = Text("  /help   /files   /compile   /resume", style="dim")
+    shortcuts = Text("  /model   /files   /compile   /help", style="dim")
     out.print(Panel(Group(heading, meta, location, Text(""), hint, shortcuts),
                     box=box.ROUNDED, border_style="bright_cyan", padding=(0,1),
                     expand=False))
@@ -141,6 +142,42 @@ def is_wsl():
         bool(os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"))
         or "microsoft" in platform.release().lower()
     )
+
+def choose_model(models, current):
+    """Return an explicit choice or None on cancellation."""
+    if not models:
+        return None
+    values=[]
+    for model in models:
+        name=model["name"]
+        meta=[]
+        for key in ("parameters","quantization"):
+            if isinstance(model.get(key),str) and model[key]:
+                meta.append(safe(model[key]))
+        size=model.get("size")
+        if type(size) is int and size>0:
+            meta.append(f"{size/1_000_000_000:.1f} GB")
+        if name==current:
+            meta.append("active")
+        values.append((name,safe(name)+("   ·   "+" / ".join(meta) if meta else "")))
+    default=current if current in [name for name,_ in values] else values[0][0]
+    if not interactive():
+        for i,(_,label) in enumerate(values,1):
+            print(f"  {i}. {label}")
+        try:
+            choice=input("Select model number (Enter to cancel): ").strip()
+            if choice.isdigit() and 1<=int(choice)<=len(values):
+                return values[int(choice)-1][0]
+        except EOFError:
+            pass
+        return None
+    app=radiolist_dialog(title="Choose your model",
+        text="Installed Ollama models · Choose with mouse or arrow keys.",
+        values=values,default=default,ok_text="Use model",cancel_text="Cancel",
+        style=Style.from_dict({"dialog":"bg:default","dialog.body":"bg:default",
+                               "dialog frame.label":"ansicyan","radio-selected":"ansicyan bold"}))
+    app.mouse_support=to_filter(True)
+    return app.run()
 
 def browse_documents(root, files, active=None):
     """In-app mouse/keyboard file chooser, independent of terminal URI support."""
@@ -521,7 +558,8 @@ class WorkspaceCompleter(Completer):
                 yield Completion(marker + value, start_position=-len(replace), display=name)
 
 class WorkspacePrompt:
-    def __init__(self, files):
+    def __init__(self, files, model=None):
+        self.model = model
         self.session = None
         if interactive():
             keys = KeyBindings()
@@ -552,5 +590,7 @@ class WorkspacePrompt:
         label = safe(active.name) if active else "New document"
         if len(label)>50:
             label=label[:47]+"…"
+        model = safe(self.model())[:36] if self.model else ""
+        prefix = (model + "  ·  ") if model else ""
         return self.session.prompt([("class:prompt", "❯ ")],
-            bottom_toolbar=label + "  ·  @ files  ·  Alt+Enter newline  ·  /help")
+            bottom_toolbar=prefix + label + "  ·  /model  ·  @ files  ·  /help")

@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from locks import exclusive
 from texcheck import publish_pdf
-from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff, TaskView, show_help, show_files, clear_screen, interactive, is_wsl, browse_documents
+from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff, TaskView, show_help, show_files, clear_screen, interactive, is_wsl, browse_documents, choose_model
 
 MAX_HISTORY = 16
 REFERENCE = re.compile(r"""(?<!\S)@(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s]+?\.tex)(?=\s|$))""", re.IGNORECASE)
@@ -26,6 +26,7 @@ Workspace commands:
   /files            List local .tex files (limited to the workspace)
   /open PATH        Set the active .tex file without modifying it
   /view [PATH]      Open a generated PDF or TeX file in your desktop viewer
+  /model [NAME]     Choose or switch to an installed Ollama model
   /status           Show the active file and session status
   /compile          Compile the active file to PDF (no model request)
   /diff             Compare the active file with its preceding version
@@ -123,6 +124,21 @@ def open_document(path):
                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     message("Opening: "+str(path),"cyan")
 
+MODEL_PREFERENCE = ".texmatica-model.json"
+
+def load_model_preference(root, host):
+    path=Path(root)/MODEL_PREFERENCE
+    try:
+        if not path.is_file() or path.stat().st_size>8192:
+            return None
+        data=json.loads(path.read_text(encoding="utf-8"))
+        name=data.get("model") if isinstance(data,dict) and data.get("host")==host else None
+        if isinstance(name,str) and 0<len(name)<=512 and not any(ord(c)<32 or 127<=ord(c)<=159 for c in name):
+            return name
+    except (OSError,ValueError):
+        pass
+    return None
+
 class Workspace:
     def __init__(self, ai, create, revise, write, root=None, *, errors=()):
         self.ai,self.create,self.revise,self.write=ai,create,revise,write
@@ -134,6 +150,7 @@ class Workspace:
         self.history=[]
         self.last_task=None
         self.last_request=None
+        self.model_explicit=False
 
     def save(self):
         state={"version":1,"active":str(self.active) if self.active else None,
@@ -264,6 +281,34 @@ class Workspace:
         self.history=self.history[-MAX_HISTORY:]
         self.save()
 
+    def select_model(self, name="", *, startup=False):
+        models=self.ai.list_models()
+        names=[entry["name"] for entry in models]
+        if not names:
+            raise SessionError("No local Ollama models found. Install a model with Ollama, then use /model.")
+        current=self.ai.model
+        if name:
+            # Accept exact names or an unambiguous omitted :latest tag.
+            selected=name if name in names else name+":latest" if name+":latest" in names else None
+            if selected is None:
+                raise SessionError("Model is not installed locally. Use /model to choose an available model.")
+        elif startup and load_model_preference(self.root,self.ai.url)==current and current in names:
+            return
+        elif startup and len(names)==1:
+            selected=names[0]
+        else:
+            selected=choose_model(models,current)
+        if selected is None:
+            return
+        if selected not in names:
+            raise SessionError("Selected model is not installed locally.")
+        self.write(self.root/MODEL_PREFERENCE,json.dumps({"host":self.ai.url,"model":selected},ensure_ascii=False))
+        self.ai.model=selected
+        # Metrics and generation checkpoints remain model-specific.
+        if hasattr(self.ai,"metrics"):
+            self.ai.metrics.clear()
+        message("Active model: "+selected,"bold cyan")
+
     def command(self,raw):
         command,_,arg=raw.partition(" ")
         arg=arg.strip()
@@ -297,6 +342,8 @@ class Workspace:
             else:
                 raise SessionError("No active document. Use /files or /open PATH.")
             open_document(path)
+        elif command=="/model":
+            self.select_model(arg)
         elif command=="/status":
             self.status()
         elif command=="/compile":
@@ -363,6 +410,11 @@ class Workspace:
     def run(self, resume=False):
         # One interactive session per workspace; one-shot operations keep their own locks.
         with exclusive(self.state_path):
+            if interactive() and not self.model_explicit:
+                try:
+                    self.select_model(startup=True)
+                except self.errors as exc:
+                    message("Model selection unavailable: "+terminal_text(exc), "yellow", error=True)
             banner(self.ai.model, self.root)
             if interactive():
                 generated=recent_files(self.root / "documents")
@@ -370,7 +422,7 @@ class Workspace:
                     files=[Path("documents")/p for p in generated]
                     files.sort(key=lambda p:(self.root/p).stat().st_mtime, reverse=True)
                     show_files(self.root,files,self.active,title="Recent documents",limit=5)
-            prompt = WorkspacePrompt(lambda: recent_files(self.root))
+            prompt = WorkspacePrompt(lambda: recent_files(self.root), model=lambda: self.ai.model)
             if resume:
                 self.resume()
                 self.status()

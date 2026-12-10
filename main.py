@@ -1,4 +1,4 @@
-"""TeXMatica: mathematical LaTeX and PDF authoring with local Gemma 4."""
+"""TeXMatica: mathematical LaTeX and PDF authoring with local Ollama models."""
 import json
 import hashlib
 import os
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import requests
 from locks import exclusive, LockError
-from workspace import Workspace
+from workspace import Workspace, load_model_preference
 from terminal_ui import Activity, stage, message, result
 from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
 from revision import revise_document, parse_reference, RevisionError, check_references
@@ -54,6 +54,35 @@ class Ollama:
         self.tokens = tokens
         self.timeout = timeout
         self.metrics = []
+
+    def list_models(self):
+        """Read locally registered Ollama models without loading or pulling them."""
+        endpoint = self.url.rsplit("/",1)[0] + "/tags"
+        try:
+            with requests.get(endpoint, timeout=(4,8)) as response:
+                response.raise_for_status()
+                data = response.json()
+        except (requests.RequestException,ValueError) as exc:
+            raise GenerationError("Could not list installed Ollama models. Check that Ollama is running: "+str(exc)) from exc
+        if not isinstance(data,dict) or not isinstance(data.get("models"),list):
+            raise GenerationError("Unexpected Ollama model-list response.")
+        models = {}
+        for entry in data["models"]:
+            if not isinstance(entry,dict):
+                continue
+            name = entry.get("name") or entry.get("model")
+            if not isinstance(name,str) or not name.strip() or len(name)>512 or any(ord(c)<32 or 127<=ord(c)<=159 for c in name):
+                continue
+            # Do not silently offer a known cloud-backed model as local inference.
+            if entry.get("remote_host") or entry.get("remote_model") or name.endswith(":cloud"):
+                continue
+            details=entry.get("details")
+            if not isinstance(details,dict):
+                details={}
+            models[name]={"name":name,"size":entry.get("size"),
+                          "parameters":details.get("parameter_size"),
+                          "quantization":details.get("quantization_level")}
+        return [models[name] for name in sorted(models,key=str.casefold)]
 
     def generate(self, prompt, schema=None, *, phase="Generating"):
         payload = {
@@ -886,25 +915,30 @@ def _generate_document(ai, request, directory):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        prog="texmatica", description="TeXMatica — create or revise mathematical LaTeX documents with Gemma 4."
+        prog="texmatica", description="TeXMatica — create or revise mathematical LaTeX documents using local Ollama models."
     )
     parser.add_argument("request", nargs="*", help="Mathematical request (or enter it interactively).")
     parser.add_argument("-f", "--file", type=Path, help="Existing .tex file to revise.")
     parser.add_argument("--in-place", action="store_true", help="Replace the referenced file instead of making a revised copy.")
+    parser.add_argument("--model", help="Use a specific installed Ollama model for this invocation.")
     parser.add_argument("--continue", dest="resume_session", action="store_true", help="Resume the last interactive workspace session.")
     args = parser.parse_args(argv)
     try:
-        model = os.getenv("TEXMATICA_MODEL", os.getenv("TUTORIAL_MODEL", "gemma4:latest"))
+        explicit_model = args.model or os.getenv("TEXMATICA_MODEL") or os.getenv("TUTORIAL_MODEL")
         host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-        ai = Ollama(model, host)
+        ai = Ollama(explicit_model or "gemma4:latest", host)
+        if not explicit_model:
+            ai.model = load_model_preference(Path.cwd(), ai.url) or ai.model
         if args.resume_session and (args.request or args.file or args.in_place or not sys.stdin.isatty()):
             raise GenerationError("--continue requires an interactive terminal without other arguments.")
         if not args.request and not args.file and not args.in_place and sys.stdin.isatty():
             def edit(client, source, request):
                 return revise_document(client, source, request, reviewed_unit, atomic_write, False,
                                        audit=audit_revision, validate=validate_revision_checkpoint, compiler=compile_revision, publish=publish_pdf)
-            return Workspace(ai, generate_document, edit, atomic_write,
-                             errors=(GenerationError, LockError)).run(resume=args.resume_session)
+            workspace = Workspace(ai, generate_document, edit, atomic_write,
+                                  errors=(GenerationError, LockError))
+            workspace.model_explicit = bool(explicit_model)
+            return workspace.run(resume=args.resume_session)
         if args.request:
             request = " ".join(args.request)
         elif not sys.stdin.isatty():

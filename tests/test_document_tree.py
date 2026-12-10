@@ -24,7 +24,7 @@ class DocumentTreeTests(unittest.TestCase):
             second.write_text("y",encoding="utf-8")
             tree=document_tree(root,[tex,second],tex)
             output=io.StringIO()
-            console=Console(file=output,force_terminal=True,width=100,color_system="truecolor")
+            console=Console(file=output,force_terminal=True,width=100,color_system="truecolor",legacy_windows=False)
             console.print(tree)
             display=output.getvalue()
             self.assertIn("a%20note.pdf",display)
