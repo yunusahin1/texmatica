@@ -23,13 +23,15 @@ from rich.text import Text
 from prompt_toolkit import PromptSession
 from prompt_toolkit.shortcuts import radiolist_dialog
 from prompt_toolkit.filters import to_filter
-from prompt_toolkit.completion import Completer, Completion
+from prompt_toolkit.completion import Completer, Completion, PathCompleter
+from prompt_toolkit.document import Document
+from document_imports import SUFFIXES
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.styles import Style
 from prompt_toolkit.key_binding import KeyBindings
 
 COMMANDS = ("/help", "/files", "/open", "/status", "/compile", "/diff", "/undo",
-            "/resume", "/new", "/last", "/retry", "/clear", "/view", "/model", "/mode", "/project", "/reviewer", "/context", "/stats", "/exit")
+            "/resume", "/new", "/last", "/retry", "/clear", "/view", "/model", "/mode", "/project", "/reviewer", "/context", "/stats", "/import", "/attach", "/attachments", "/detach", "/exit")
 COMMAND_HELP = {
     "/help":"Commands and keyboard shortcuts", "/files":"Browse LaTeX documents",
     "/open":"Select a document", "/status":"Current workspace",
@@ -37,7 +39,8 @@ COMMAND_HELP = {
     "/resume":"Restore saved session", "/new":"Start a new session",
     "/last":"Detailed log of the last operation", "/retry":"Repeat the last request",
     "/clear":"Clear screen, keep session", "/view":"Open a PDF or TeX file in the desktop viewer",
-    "/model":"Choose an installed Ollama model", "/mode":"Select document generation effort", "/project":"Inspect or initialize project writing defaults", "/reviewer":"Select separate reviewer model", "/context":"Configure context tokens", "/stats":"Inspect model speed and loaded memory", "/exit":"Exit TeXMatica",
+    "/model":"Choose an installed Ollama model", "/mode":"Select document generation effort", "/project":"Inspect or initialize project writing defaults", "/reviewer":"Select separate reviewer model", "/context":"Configure context tokens", "/stats":"Inspect model speed and loaded memory", "/import":"Import and attach a local document", "/attach":"Attach a local reference",
+    "/attachments":"List attached sources", "/detach":"Clear attachments", "/exit":"Exit TeXMatica",
 }
 ACTIVE_TASK = ContextVar("texmatica_active_task", default=None)
 UI_SINK = ContextVar("texmatica_ui_sink", default=None)
@@ -591,6 +594,12 @@ class WorkspaceCompleter(Completer):
             for command in COMMANDS:
                 if command.startswith(before):
                     yield Completion(command, start_position=-len(before), display_meta=COMMAND_HELP[command])
+            return
+        if before.startswith(("/import ","/attach ")):
+            prefix=before.split(" ",1)[1]
+            fragment=prefix.lstrip('"\'')
+            for c in PathCompleter(expanduser=True).get_completions(Document(fragment),complete_event):
+                yield c
             return
         match = re.search(r'(?<!\S)@(?:"([^"\n]*)|([^\s"]*))$', before)
         opening = before.startswith(("/open ", "/view "))

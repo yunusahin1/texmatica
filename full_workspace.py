@@ -31,6 +31,7 @@ from prompt_toolkit.widgets import TextArea, Frame
 from conversation import Conversation
 from system_clipboard import copy_text
 from model_management import metric_line
+from document_imports import SUFFIXES, is_imported
 from terminal_ui import (UI_SINK, CANCEL_EVENT, WorkspaceCompleter, safe, short_path,
                          duration, pdf_state, version_label, check_cancelled)
 
@@ -43,11 +44,12 @@ def explorer_rows(root, files):
     previous=()
     for file in sorted({Path(f) for f in files},key=lambda p:p.as_posix().casefold()):
         source=(root/file).resolve()
-        if not source.is_file() or source.suffix.lower()!=".tex":
+        if not source.is_file() or source.suffix.lower() not in SUFFIXES:
             continue
         try:
             relative=source.relative_to(root)
         except ValueError:
+            rows.append(("reference","External · "+source.name,source))
             continue
         parts=relative.parts[:-1]
         shared=0
@@ -57,6 +59,9 @@ def explorer_rows(root, files):
             rows.append(("folder","  "*index+folder+"/",None))
         previous=parts
         prefix="  "*len(parts)
+        if source.suffix.lower()!=".tex" or is_imported(source,root):
+            rows.append(("reference",prefix+source.name,source))
+            continue
         rows.append(("tex",prefix+source.name,source))
         pdf=source.with_suffix(".pdf")
         if pdf.is_file():
@@ -69,7 +74,7 @@ class FullWorkspace:
     def __init__(self,workspace,*,input=None,output=None):
         from workspace import recent_files
         self.ws=workspace
-        self.files=lambda:recent_files(self.ws.root)
+        self.files=lambda: list(dict.fromkeys(recent_files(self.ws.root)+self.import_files()+list(self.ws.attachments)))
         self.rows=[]
         self.selected=0
         self.sidebar_mode="files"
@@ -189,6 +194,13 @@ class FullWorkspace:
         self.app.invalidate()
         return True
 
+    def import_files(self):
+        folder=self.ws.root/"imports"
+        if not folder.is_dir() or folder.is_symlink():
+            return []
+        return [p.relative_to(self.ws.root) for p in sorted(folder.iterdir())[:200]
+                if p.is_file() and not p.is_symlink() and p.suffix.lower() in SUFFIXES]
+
     def refresh_files(self):
         self.rows=explorer_rows(self.ws.root,self.files())
         self.selected=min(self.selected,max(0,len(self.rows)-1))
@@ -211,7 +223,7 @@ class FullWorkspace:
         return ("class:action"," ["+label+"] ",clicked)
 
     def actions(self):
-        return FormattedText([self.action("Files","/files"),self.action("Model","/model"),self.action("Mode","/mode"),
+        return FormattedText([self.action("Files","/files"),self.action("Import","/import"),self.action("Model","/model"),self.action("Mode","/mode"),
             self.action("Stats","/stats"),self.action("View PDF","/view"),self.action("Compile","/compile"),self.action("Project","/project"),
             self.action("Help","/help")])
 
@@ -220,6 +232,8 @@ class FullWorkspace:
 
     def footer(self):
         active=self.ws.active.name if self.ws.active else "New document"
+        if self.ws.attachments:
+            active=f"{len(self.ws.attachments)} attached · "+active
         return FormattedText([("class:dim"," "+safe(active)+" · F2 files · F3 input · F4 chat · PgUp/PgDn scroll · Ctrl+End latest · F7 copy all · Ctrl+L redraw")])
 
     def status_text(self):
@@ -258,7 +272,7 @@ class FullWorkspace:
                     self.activate()
                 return None
             prefix="  "
-            if kind=="tex" and self.ws.active==path:
+            if (kind=="tex" and self.ws.active==path) or path in self.ws.attachments:
                 prefix="• "
             color="selected" if index==self.selected else kind if kind in ("tex","pdf") else "dim" if path is None else ""
             result.append(("class:"+color if color else "",safe(prefix+label),clicked))
@@ -278,6 +292,9 @@ class FullWorkspace:
         if kind=="model":
             self.focus_input()
             self.submit("/model "+path)
+        elif kind=="reference":
+            self.focus_input()
+            self.submit(("/view " if view_source else "/attach ")+str(path))
         elif kind=="pdf" or (kind=="tex" and view_source):
             self.focus_input()
             self.submit("/view "+str(path))
@@ -431,6 +448,13 @@ class FullWorkspace:
     def submit(self,text):
         if self.busy:
             self.notice="An operation is running · Ctrl-C to cancel"
+            self.app.invalidate()
+            return
+        if text in ("/import","/attach"):
+            self.focus_input()
+            self.editor.text=text+" "
+            self.editor.buffer.cursor_position=len(self.editor.text)
+            self.notice="Type or paste a local path (Windows paths supported in WSL), then Enter. Tab completes paths."
             self.app.invalidate()
             return
         if text in ("/exit","/quit"):

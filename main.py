@@ -9,6 +9,7 @@ from pathlib import Path
 import requests
 from locks import exclusive, LockError
 from workspace import Workspace, load_model_preference, references, checked_path
+from document_imports import SUFFIXES, checked_document, is_imported
 from retrieval import user_request, retrieve, context_budget
 from project_context import read_project, with_project, enabled_by_default
 from effort import MODES, POLICY_VERSION, PREFERENCE, ACTIVE, resolve_mode, preference_scope, active_scope, guidance
@@ -1060,12 +1061,19 @@ def main(argv=None):
         # One-shot CLI retains its established meaning: a referenced target
         # is revised; further references provide context only.
         if args.request:
-            joined=" ".join('@'+json.dumps(token[1:],ensure_ascii=False) if token.startswith("@") and token.lower().endswith(".tex") and " " in token else token for token in args.request)
+            joined=" ".join('@'+json.dumps(token[1:],ensure_ascii=False) if token.startswith("@") and Path(token[1:]).suffix.lower() in SUFFIXES and " " in token else token for token in args.request)
         else:
             joined=request
         refs,request=references(joined)
-        if source is None and refs:
+        if source is None and refs and refs[0].suffix.lower()==".tex" and not is_imported(refs[0],Path.cwd()):
             source=refs.pop(0)
+        if source is not None:
+            source=checked_document(source)
+            if source.suffix.lower()!=".tex" or is_imported(source,Path.cwd()):
+                if args.in_place:
+                    raise GenerationError("Imported and non-TeX documents are read-only.")
+                refs.insert(0,source)
+                source=None
         if not request.strip():
             raise GenerationError("Enter a mathematical topic or revision request.")
         preferences=read_project(Path.cwd()) if enabled_by_default() and not args.no_project else ""
@@ -1073,7 +1081,7 @@ def main(argv=None):
         if preferences:
             stage("Project defaults · TEXMATICA.md")
         if refs:
-            context,_=retrieve([checked_path(p) for p in refs],request,context_budget(ai,enriched))
+            context,_=retrieve([checked_document(p) for p in refs],request,context_budget(ai,enriched))
             enriched+=context
         request=enriched
         if args.in_place and source is None:

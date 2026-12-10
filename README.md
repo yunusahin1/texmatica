@@ -412,3 +412,36 @@ included in checkpoint identities. A second model does not guarantee
 mathematical correctness. It may load additional weights and consume memory.
 
 Input focus recovery: typing or pasting while the transcript or Explorer has focus automatically returns to the input field. F3 explicitly focuses input; Ctrl+L restores focus and forces a terminal redraw without losing the draft. While a request runs, you can draft the next one, but it is not submitted until the current operation finishes. Conversation layouts are cached per message at the current terminal width.
+
+
+## Import homework and reference documents
+
+Use the Import toolbar control or /import PATH. Type, paste or drag a path
+into the input; Tab completes paths. On WSL, Windows drive paths are converted
+with wslpath. Import copies the original bytes into imports/ with a content
+hash suffix, then attaches the copy as read-only context. /attach PATH reads
+a file in place instead. /attachments lists sources; /detach clears context
+without deleting files. Up to four files are attached. The Explorer includes
+imports; selecting an imported file attaches it, F6 opens the original viewer.
+
+Formats: UTF-8 TeX, TXT, Markdown, CSV, DOCX and text-based PDF. PDF extraction
+uses pypdf locally, without uploading to a cloud service. PDF limits: 20 MB,
+100 pages, 2 MB extracted text. Text files: 2 MB. DOCX extracts text only.
+Scanned PDFs require OCR first; diagrams and complex equations may be lost
+or flattened. Check important equations against the original PDF. For long
+documents, specify a page or question; complete-source requests that exceed
+the context budget are rejected rather than silently claiming full coverage.
+
+Examples:
+
+    /import "/mnt/c/Users/you/Downloads/Homework 3.pdf"
+    Give me hints for question 1.
+    Solve question 2 step by step.
+    Explain page 4.
+    Create a LaTeX and PDF solution document for question 2.
+    Compare @homework.pdf @notes.tex.
+
+Imported TeX files and non-TeX documents are reference-only. Generated solution
+documents are separate editable TeX/PDF files. Attachments persist in the
+saved session; /new clears them, without deleting the imported files.
+The model receives only relevant extracted text from explicit or attached files.
