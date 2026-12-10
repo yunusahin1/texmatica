@@ -5,6 +5,21 @@ import main
 from quality import homework_coverage, bibliography_issues, QualityError, unresolved_obligations
 
 class QualityTests(unittest.TestCase):
+    def test_reference_exercise_answered_across_units(self):
+        ai=Mock()
+        exercise="Exercise 1. Give the derivative and stationary point of x^2."
+        first="The derivative is 2x."
+        second="The derivative vanishes at x=0."
+        ai.generate.side_effect=[
+            json.dumps({"tasks":[exercise]}),
+            '{"covered":[]}',
+            '{"covered":[]}',
+            json.dumps({"covered":[{"id":0,"evidence":[{"unit":1,"quote":first},
+                                                          {"unit":2,"quote":second}]}]}),
+        ]
+        self.assertEqual(homework_coverage(ai,"Solve the homework.",[first,second],references=exercise),[])
+        self.assertIn(exercise,ai.generate.call_args_list[0].args[0])
+
     def test_homework_coverage(self):
         ai=Mock()
         ai.generate.side_effect=[json.dumps({"tasks":["Find x","Find y"]}),

@@ -1,7 +1,9 @@
 """Exact, bounded polynomial checks. Never evaluate model-generated code."""
 import re
 import ast
+import copy
 from fractions import Fraction
+from symbolic_engine import CHECK_OPERATIONS, SymbolicError, available as engine_available, run
 
 MAX_DEGREE = 24
 MAX_CLAIMS = 16
@@ -137,9 +139,19 @@ def verify_extended(claim, op):
 
 def verify_claim(claim):
     """Return True only if the supplied mathematical representation checks out."""
-    if not isinstance(claim, dict) or claim.get("operation") not in OPERATIONS:
+    if not isinstance(claim, dict):
         raise CheckError("Unsupported calculation.")
-    op = claim["operation"]
+    op = claim.get("operation")
+    if op in CHECK_OPERATIONS:
+        try:
+            result = run(op, claim.get("left"), claim.get("right"))
+        except SymbolicError as exc:
+            raise CheckError(str(exc)) from exc
+        if result["status"]=="inconclusive":
+            raise CheckError("Symbolic equivalence could not be decided.")
+        return result["status"]=="verified"
+    if op not in OPERATIONS:
+        raise CheckError("Unsupported calculation.")
     if op in OPERATIONS[6:]:
         return verify_extended(claim, op)
     p = polynomial(claim.get("p"))
@@ -309,3 +321,24 @@ parameters, transcendental functions, approximate numbers, multivariate
 expressions or general theorem claims. Do not silently correct wrong answers.
 LATEX BODY:
 """
+
+SYMBOLIC_SCHEMA = copy.deepcopy(CHECK_SCHEMA)
+_symbolic_properties = SYMBOLIC_SCHEMA["properties"]["claims"]["items"]["properties"]
+_symbolic_properties["operation"]["enum"].extend(CHECK_OPERATIONS)
+_symbolic_properties.update(left={"type": "string"}, right={"type": "string"})
+
+
+def extraction_spec(body):
+    if not engine_available() or not re.search(r"\\(?:sin|cos|exp)\b|\b[yz]\b", body):
+        return EXTRACTION_PROMPT, CHECK_SCHEMA
+    extension = """
+The preceding expression restrictions apply to the earlier operations.
+For explicit symbolic claims also use symbolic_identity, symbolic_derivative or
+symbolic_antiderivative. Set left to the original function or first side, and
+right to the proposed derivative, primitive (ignore +C), or second side.
+Use only x, y, z, pi, integers, sin(...), cos(...), exp(...), and arithmetic
+with explicit multiplication and literal powers from -8 to 8. Differentiate
+with respect to x only. Give the same exact evidence as for other claims.
+Do not change variables or silently simplify the claimed result.
+"""
+    return EXTRACTION_PROMPT.replace("LATEX BODY:", extension+"\nLATEX BODY:"), SYMBOLIC_SCHEMA

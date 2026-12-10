@@ -11,8 +11,10 @@ from pathlib import Path
 from locks import exclusive
 from effort import MODES, DESCRIPTIONS, preference_scope
 from model_management import model_report, stats_report, validate_context, reviewer_name
+from symbolic_engine import available as symbolic_available, calculation_request, calculation_text
+from knowledge import TEXT_SOURCES, search as search_knowledge, sources as knowledge_sources
 from retrieval import retrieve, context_budget, MAX_FILES
-from document_imports import SUFFIXES, checked_document, import_document, is_imported
+from document_imports import KNOWLEDGE_DIR, SUFFIXES, checked_document, import_document, is_imported
 from file_picker import choose_document, windows_to_wsl, local_windows_document, is_windows_path
 from system_clipboard import read_windows_image
 from project_context import FILENAME, read_project, initialize, enabled_by_default, with_project
@@ -48,6 +50,9 @@ Workspace commands:
   /reviewer [NAME] Select a separate review model (off disables)
   /context [N]     Inspect or configure context tokens
   /stats           Measured token speed and loaded-model memory
+  /calculate       Simplify or differentiate an exact expression with SymPy
+  /knowledge       List local knowledge sources or add a source with add PATH
+  /research QUERY  Ask a question using the local knowledge base
   /mode [NAME]      Auto, fast, standard, deep or long document generation
   /project         Inspect local writing preferences
   /project init    Create TEXMATICA.md without overwriting existing rules
@@ -381,17 +386,31 @@ class Workspace:
         # based solely on the current request and selected source.
         preferences=read_project(self.root) if self.project_enabled else ""
         enriched=with_project(request,preferences)
+        knowledge_records=[]
+        if re.search(r"\b(?:using|from|search)\s+(?:the |my |our )?(?:local )?knowledge base\b",request,re.I):
+            context,knowledge_records=search_knowledge(self.ai,self.root,request,context_budget(self.ai,enriched,3600))
+            enriched+=context
+            from terminal_ui import stage
+            stage(f"Knowledge search · {len(knowledge_records)} source excerpt(s)")
         if preferences:
             from terminal_ui import stage
             stage("Project defaults · TEXMATICA.md")
-        action=self.route(request,source)
+        calculation=calculation_request(request) if not source and symbolic_available() else None
+        action="answer" if calculation else self.route(request,source)
         if action=="revise" and readonly:
             action="answer"
         if action=="answer":
             paths=list(dict.fromkeys(([source] if source and not readonly and not explicit else [])+context_paths)) or ([source] if source else [])
             if len(paths)>MAX_FILES:
                 raise SessionError("Select at most four sources including the active document; use explicit @references or /detach.")
-            answer=self.answer(request,paths,enriched)
+            answer=calculation_text(calculation) if calculation else self.answer(request,paths,enriched)
+            if knowledge_records:
+                citations=[]
+                for record in knowledge_records:
+                    location=(f"page {record['page']}" if record.get("page")
+                              else f"lines {record['lines'][0]}–{record['lines'][1]}")
+                    citations.append(terminal_text(record["file"])+" · "+location)
+                answer+="\n\nLocal excerpts supplied\n\n"+"\n".join("- "+c for c in dict.fromkeys(citations))
             render_answer(answer)
             if explicit and readonly:
                 self.attachments=list(explicit)
@@ -471,6 +490,27 @@ class Workspace:
         if command=="/help":
             if not show_help():
                 message(HELP)
+        elif command=="/calculate":
+            plan=calculation_request(arg)
+            if not plan:
+                raise SessionError("Use /calculate simplify EXPRESSION or /calculate differentiate EXPRESSION.")
+            render_answer(calculation_text(plan))
+        elif command=="/knowledge":
+            if arg.startswith("add "):
+                path=self.input_path(arg[4:])
+                if path.suffix.lower() not in TEXT_SOURCES:
+                    raise SessionError("Add a text, TeX, DOCX or text-based PDF source to the knowledge base.")
+                imported=import_document(path,self.root,collection=KNOWLEDGE_DIR)
+                message("Added read-only knowledge source: "+terminal_text(imported.name))
+            elif arg:
+                raise SessionError("Use /knowledge or /knowledge add PATH.")
+            else:
+                sources=knowledge_sources(self.root)
+                message("Knowledge sources\n"+("\n".join(terminal_text(p.name) for p in sources) or "(none)"))
+        elif command=="/research":
+            if not arg:
+                raise SessionError("Use /research QUERY.")
+            self.perform("Using my local knowledge base, answer this question: "+arg)
         elif command=="/files":
             files=recent_files(self.root)
             if is_wsl() and interactive() and files:

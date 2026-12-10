@@ -102,6 +102,18 @@ def context_budget(ai,request,maximum=6000):
     free=max(0,ctx*2-len(request.encode("utf-8"))-12000)
     return min(maximum,free)
 
+def passage_record(p,root):
+    try:
+        name=p.path.relative_to(root).as_posix()
+    except ValueError:
+        name=p.path.name
+    out={"file":name,"lines":[p.first,p.last],"section":p.heading,"text":p.text}
+    if p.page:
+        out["page"]=p.page
+    if p.visual:
+        out["source_kind"]="vision transcription"
+    return out
+
 def retrieve(paths,request,budget=3200,root=None,*,vision=None):
     paths=list(dict.fromkeys(Path(p).resolve() for p in paths))
     if not paths:
@@ -158,20 +170,9 @@ def retrieve(paths,request,budget=3200,root=None,*,vision=None):
     used=[]
     per_file=budget//len(paths)
     for items in pools:
-        def record(p):
-            try:
-                name=p.path.relative_to(root).as_posix()
-            except ValueError:
-                name=p.path.name
-            out={"file":name,"lines":[p.first,p.last],"section":p.heading,"text":p.text}
-            if p.page:
-                out["page"]=p.page
-            if p.visual:
-                out["source_kind"]="vision transcription"
-            return out
         def size(records):
             return len(json.dumps(records,ensure_ascii=False).encode("utf-8"))
-        all_records=[record(p) for p in items]
+        all_records=[passage_record(p,root) for p in items]
         if size(all_records)<=per_file-20:
             used.extend(all_records)
             continue
@@ -179,7 +180,7 @@ def retrieve(paths,request,budget=3200,root=None,*,vision=None):
             raise ValueError("The complete requested source does not fit the context budget. Ask for a particular question/page or split the document.")
         entries=[]
         for p in ranked(request,items):
-            r=record(p)
+            r=passage_record(p,root)
             if size(entries+[r])<=per_file-20:
                 entries.append(r)
             elif not entries:
@@ -219,3 +220,17 @@ def retrieve(paths,request,budget=3200,root=None,*,vision=None):
 def user_request(text):
     """Keep reference text from changing explicit page/length controls."""
     return text.split(CONTEXT_MARKER,1)[0].split(PROJECT_MARKER,1)[0]
+
+
+def reference_text(text):
+    """Recover the exact retrieved text from the request's context envelope."""
+    excerpts=[]
+    for section in text.split(CONTEXT_MARKER)[1:]:
+        try:
+            records=json.loads(section.strip().splitlines()[-1])
+        except (ValueError,IndexError):
+            continue
+        if isinstance(records,list):
+            excerpts.extend(item["text"] for item in records
+                            if isinstance(item,dict) and isinstance(item.get("text"),str))
+    return "\n\n".join(excerpts)

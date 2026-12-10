@@ -8,20 +8,20 @@ import tempfile
 from pathlib import Path
 
 import requests
-from locks import exclusive, LockError
+from locks import exclusive, LockError, quarantine_checkpoint
 from workspace import Workspace, load_model_preference, references, checked_path
 from document_imports import SUFFIXES, checked_document, is_imported
-from retrieval import user_request, retrieve, context_budget
+from retrieval import user_request, reference_text, retrieve, context_budget
 from project_context import read_project, with_project, enabled_by_default
 from effort import MODES, POLICY_VERSION, PREFERENCE, ACTIVE, resolve_mode, preference_scope, active_scope, guidance
 from model_management import (model_metadata, effective_context, validate_context, reviewer_name,
-                              review_generate, generation_metrics, telemetry, loaded_models)
+                              review_generate, generation_metrics, telemetry, loaded_models, estimate_prompt_tokens)
 from publication import STYLES, choose_style, style_preamble, diagram_preamble, bibliography_preamble, external_diagram_command
 from terminal_ui import Activity, stage, message, result, check_cancelled
 from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
-from revision import revise_document, parse_reference, RevisionError, check_references
+from revision import revise_document, parse_reference, RevisionError, check_references, heading_at
 from texcheck import available as compiler_available, compile_source, error_unit, CompileError, publish_pdf, compiler_diagnostic, startup_failure
-from symbolic import CHECK_SCHEMA, EXTRACTION_PROMPT, CheckError, inspect_claims, literal_equalities
+from symbolic import CheckError, extraction_spec, inspect_claims, literal_equalities
 from ledger import (ENTRY_SCHEMA, LedgerError, extract_entries, extraction_prompt,
                     relevant_memory, audit_document)
 import argparse
@@ -69,6 +69,8 @@ class Ollama:
         self.metrics = []
         self.reviewer = None
         self.capabilities = {}
+        self.prompt_samples = {}
+        self.exact_checks = {"direct":0,"extracted":0,"skipped":0,"failures":0,"unavailable":0}
 
     def list_models(self):
         """Read locally registered Ollama models without loading or pulling them."""
@@ -133,6 +135,26 @@ class Ollama:
             raise GenerationError("Reviewer must support local text generation.")
         self.reviewer=chosen
 
+    def embed(self, model, texts):
+        if model.endswith(":cloud"):
+            raise GenerationError("Choose an installed local embedding model.")
+        info = self.capabilities.get(model)
+        if info is None:
+            info = self.inspect_model(model)
+        if info.get("remote") or "embedding" not in info["capabilities"]:
+            raise GenerationError("Choose an installed local model with embedding support.")
+        endpoint = self.url.rsplit("/",1)[0]+"/embed"
+        check_cancelled()
+        try:
+            with requests.post(endpoint, json={"model":model,"input":texts,"truncate":False},
+                               timeout=(5,45)) as response:
+                response.raise_for_status()
+                vectors=response.json()["embeddings"]
+        except (requests.RequestException, KeyError, ValueError, TypeError) as exc:
+            raise GenerationError("Could not compute local embeddings. Check TEXMATICA_EMBED_MODEL and the Ollama server.") from exc
+        check_cancelled()
+        return vectors
+
     def transcribe_image(self, data):
         check_cancelled()
         if self.model.endswith(":cloud"):
@@ -169,8 +191,11 @@ class Ollama:
             payload["format"] = schema
             payload["prompt"] += "\nJSON schema:\n" + json.dumps(schema)
             payload["options"]["temperature"] = 0
-        # Conservative estimate, not an exact tokenizer. Never silently truncate source.
-        estimated = (len((SYSTEM + payload["prompt"]).encode("utf-8")) + 1) // 2
+        prompt_text=SYSTEM+payload["prompt"]
+        prompt_bytes=len(prompt_text.encode("utf-8"))
+        sample_key=(selected, prompt_bytes>1.12*len(prompt_text))
+        samples=self.prompt_samples.get(sample_key,[])
+        estimated=estimate_prompt_tokens(prompt_bytes,samples)
         if estimated + 1024 >= context:
             raise OutputTruncated("Prompt exceeds the conservative context budget.")
         payload["options"]["num_predict"] = min(self.tokens, context - estimated - 512)
@@ -199,6 +224,9 @@ class Ollama:
                 raise GenerationError(f"Invalid Ollama response: {data}")
             record=generation_metrics(data,selected,context)
             self.metrics.append(record)
+            measured=record.get("prompt_eval_count",0)
+            if not images and prompt_bytes>=400 and 0<measured<min(context,estimated+1024):
+                self.prompt_samples[sample_key]=(samples+[(prompt_bytes,measured)])[-8:]
             if data.get("done") is not True or data.get("done_reason") == "length":
                 raise OutputTruncated("Incomplete model output; the unit may need to be split.")
             answer = data.get("response")
@@ -260,6 +288,21 @@ def compact_plan(plan, pages):
                              "subsections":[]}]
         if plan["kind"] == "book":
             plan["kind"] = "article"
+    return plan
+
+def focus_single_problem(plan,request):
+    """Keep the steps of a short, explicitly requested problem together."""
+    text=user_request(request).strip()
+    if (plan.get("target_pages") or plan["kind"] in ("book","homework")
+            or len(text)>260 or not re.match(
+                r"(?:differentiate|integrate|minimize|maximize|prove|derive|find|solve|give a (?:rigorous )?.{0,22}proof)\b",
+                text,re.I)
+            or re.search(r"\b(?:chapters?|sections?|textbook|worksheet|separately|homework|exercises|multiple proofs)\b",text,re.I)):
+        return plan
+    leaves=units(plan)
+    if len(leaves)>1:
+        plan["sections"]=[{"title":plan["title"],"scope":"; ".join(
+            leaf["title"]+": "+leaf["scope"] for _,_,leaf in leaves)[:1800],"subsections":[]}]
     return plan
 
 def length_instruction(plan):
@@ -360,9 +403,13 @@ def create_plan(ai, request, limit=40):
             prompt += "Use exactly ONE generation unit with no subsections. Choose a compact scope; internal headings can be written in the body. Do not plan a chapter for each concept."
     error = ""
     for _ in range(2):
-        raw = ai.generate(prompt + error, plan_schema(1 if short else limit, short), phase="Planning document")
         try:
-            plan=compact_plan(validate_plan(json.loads(raw), limit), pages)
+            raw = ai.generate(prompt + error, plan_schema(1 if short else limit, short), phase="Planning document")
+        except OutputTruncated:
+            error="\nThe previous plan did not finish. Return concise JSON with short titles, brief scopes and fewer sections."
+            continue
+        try:
+            plan=focus_single_problem(compact_plan(validate_plan(json.loads(raw),limit),pages),request)
             plan["publication_style"]=choose_style(request,plan)
             plan["effort"]=resolve_mode(request,plan)
             return plan
@@ -504,10 +551,11 @@ explicitly identify any unresolved proof obligations.
 """
 
 def section_prompt(request, plan, index, memory):
-    i, j, leaf = units(plan)[index]
+    leaves=units(plan)
+    i, j, leaf = leaves[index]
     section = plan["sections"][i]
     # Keep context bounded: titles only for the global outline, plus local scope.
-    outline = [s["title"] for s in plan["sections"]]
+    outline = [s["title"][:140] for s in plan["sections"]]
     return (
         f"Original request:\n{request}\nDocument: {plan['title']}\n"
         f"Type: {plan['kind']}. Match the requested language and level.\n"
@@ -515,7 +563,7 @@ def section_prompt(request, plan, index, memory):
         f"Chapter/section outline: {json.dumps(outline, ensure_ascii=False)}\n"
         f"Parent: {section['title']} — {section['scope']}\n"
         f"Write unit {index + 1}: {leaf['title']}\nScope: {leaf['scope']}\n"
-        + "Previously covered unit titles: "+json.dumps([u[2]["title"] for u in units(plan)[:index]],ensure_ascii=False)+"\n"
+        + "Recently covered unit titles: "+json.dumps([u[2]["title"][:160] for u in leaves[max(0,index-10):index]],ensure_ascii=False)+"\n"
         + "The original request describes the whole document. Write only the current unit's "
         "scope. Leave later steps for their assigned units and refer to earlier results "
         "without rederiving them unless the user asks for repetition.\n"
@@ -525,7 +573,7 @@ def section_prompt(request, plan, index, memory):
         + "\nPublication style: "+plan.get("publication_style",choose_style("",plan))
         + "\nGeneration approach: "+guidance(plan.get("effort",ACTIVE.get()))
         + ("\nIf supplied references are needed, put the single bibliography here, at the end of the final unit."
-           if index==len(units(plan))-1 else "\nDo not emit a bibliography in this unit; the final unit is reserved for supplied reference entries.")
+           if index==len(leaves)-1 else "\nDo not emit a bibliography in this unit; the final unit is reserved for supplied reference entries.")
     )
 
 def verified_claims(ai, body):
@@ -533,12 +581,23 @@ def verified_claims(ai, body):
     direct_failures, direct_checked = literal_equalities(body)
     if direct_checked:
         stage(f"Direct numerical equalities checked · {direct_checked}")
+    counts=getattr(ai,"exact_checks",None)
+    if isinstance(counts,dict):
+        counts["direct"]+=direct_checked
+        counts["failures"]+=len(direct_failures)
     try:
-        raw = ai.generate(EXTRACTION_PROMPT + body, CHECK_SCHEMA, phase="Checking exact calculations")
+        prompt, schema = extraction_spec(body)
+        raw = ai.generate(prompt + body, schema, phase="Checking exact calculations")
         failures, skipped, checked = inspect_claims(body, json.loads(raw))
     except (GenerationError, ValueError, TypeError):
+        if isinstance(counts,dict):
+            counts["unavailable"]+=1
         return direct_failures, (f"Exact-check coverage limited: {direct_checked} direct numerical "
                                  "equalities checked; model extraction unavailable. Review remaining math manually.")
+    if isinstance(counts,dict):
+        counts["extracted"]+=checked
+        counts["skipped"]+=skipped
+        counts["failures"]+=len(failures)
     warning = None
     if skipped:
         warning = (f"Exact-check coverage limited: {direct_checked} direct numerical equalities and "
@@ -805,7 +864,7 @@ def extra_quality_checks(ai,request,plan,bodies,entries):
     issues.extend(bibliography_issues("\n".join(bodies)))
     if plan["kind"]=="homework":
         try:
-            issues.extend(homework_coverage(ai,user_request(request),bodies))
+            issues.extend(homework_coverage(ai,user_request(request),bodies,references=reference_text(request)))
         except (GenerationError,ValueError,QualityError) as exc:
             issues.append({"units":[],"message":"Homework coverage audit incomplete: "+str(exc)})
     return issues
@@ -889,7 +948,10 @@ def audit_revision(ai, blocks):
     return audit_comments(issues)
 
 def validate_revision_checkpoint(body, known_labels):
-    lint_body(clean_body(body), None, known_labels)
+    try:
+        lint_body(clean_body(body), None, known_labels)
+    except GenerationError as exc:
+        raise RevisionError(str(exc)) from exc
 
 PREAMBLE = r"""
 \usepackage{iftex}
@@ -942,10 +1004,14 @@ def assemble(plan, bodies):
     parts = []
     previous = None
     for index, ((i, j, leaf), body) in enumerate(zip(units(plan), bodies), 1):
-        if i != previous and not short:
-            parts.append(heading + "{" + escape_text(plan["sections"][i]["title"]) + "}")
+        first_heading=heading_at(visible_latex(body).lstrip(),0)
+        outer_title=escape_text(plan["sections"][i]["title"])
+        if i != previous and not short and not (j is None and first_heading==(heading[1:],outer_title)):
+            parts.append(heading + "{" + outer_title + "}")
         if j is not None and not short:
-            parts.append(subheading + "{" + escape_text(leaf["title"]) + "}")
+            leaf_title=escape_text(leaf["title"])
+            if first_heading!=(subheading[1:],leaf_title):
+                parts.append(subheading + "{" + leaf_title + "}")
         parts.append(f"% tutorial-unit {index}")
         # A bare generated label in brackets is emitted as ordinary TeX text
         # by our argument-free solution environment. Keep actual label commands.
@@ -1138,30 +1204,30 @@ def _generate_document(ai, request, directory):
         raise GenerationError("Enter a mathematical topic or request.")
     checkpoint = checkpoint_path(ai, request, directory)
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
-    bodies, labels, entries = [], [], []
+    saved=None
     if checkpoint.exists():
-        saved = json.loads(checkpoint.read_text(encoding="utf-8"))
-        plan = validate_plan(saved["plan"])
-        bodies = saved["bodies"]
-        saved_ledger = saved.get("ledger")
-        if not isinstance(saved_ledger, list) or len(saved_ledger) != len(bodies):
-            raise GenerationError("Invalid checkpoint ledger.")
-        if not isinstance(bodies, list) or len(bodies) > len(units(plan)):
-            raise GenerationError("Invalid checkpoint. Remove " + str(checkpoint))
-        for index, body in enumerate(bodies):
-            if not isinstance(body, str):
-                raise GenerationError("Invalid checkpoint body.")
-            labels.extend(lint_body(clean_body(body), f"s{index + 1}:", labels))
-            try:
-                entries.extend(extract_entries({"entries": saved_ledger[index]}, body, index + 1))
-            except LedgerError as exc:
-                raise GenerationError("Invalid checkpoint ledger: " + str(exc)) from exc
-        stage(f"Resuming · {len(bodies)} reviewed units completed")
-    else:
+        try:
+            saved=load_generation_checkpoint(checkpoint)
+        except (ValueError, GenerationError, TypeError, KeyError) as exc:
+            archive=quarantine_checkpoint(checkpoint)
+            message(f"Invalid generation checkpoint preserved at {archive.name}. Starting again. {exc}",
+                    "yellow",error=True)
+    if saved is None:
         stage("Planning your document")
         plan = create_plan(ai, request)
-        saved_ledger = []
+        bodies,labels,entries,saved_ledger=[],[],[],[]
         atomic_write(checkpoint, json.dumps({"plan": plan, "bodies": [], "ledger": []}, ensure_ascii=False))
+    else:
+        plan,bodies,labels,entries,saved_ledger,pending_pdf=saved
+        if pending_pdf:
+            source_path=directory/pending_pdf["name"]
+            if (not source_path.is_symlink() and source_path.is_file() and source_path.stat().st_size<=32_000_000
+                    and hashlib.sha256(source_path.read_bytes()).hexdigest()==pending_pdf["sha256"]):
+                stage("Resuming final PDF publication")
+                publish_pdf(source_path)
+                checkpoint.unlink(missing_ok=True)
+                return source_path
+        stage(f"Resuming · {len(bodies)} reviewed units completed")
     # The validated plan determines auto effort; the checkpoint stores the
     # choice so interruption never mixes incompatible review strategies.
     mode=plan.get("effort",resolve_mode(request,plan))
@@ -1194,6 +1260,7 @@ def _generate_document(ai, request, directory):
         entries.extend(new_entries)
         saved_ledger.append(new_entries)
         atomic_write(checkpoint, json.dumps({"plan": plan, "bodies": bodies, "ledger": saved_ledger}, ensure_ascii=False))
+    checkpoint_bodies=bodies[:]
     issues = final_audit(ai, entries, plan)
     bodies, entries, issues = repair_consistency(ai, request, plan, bodies, entries, issues)
     previous_bodies = bodies
@@ -1216,10 +1283,41 @@ def _generate_document(ai, request, directory):
     slug = re.sub(r"[^a-z0-9]+", "-", plan["title"].lower()).strip("-")[:64] or "mathematics"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     path = directory / f"{slug}-{stamp}.tex"
-    atomic_write(path, audit_comments(issues) + compiler_comments(compile_warnings) + assemble(plan, bodies))
-    checkpoint.unlink(missing_ok=True)
+    source=audit_comments(issues)+compiler_comments(compile_warnings)+assemble(plan,bodies)
+    atomic_write(path,source)
+    pending_pdf={"name":path.name,"sha256":hashlib.sha256(source.encode("utf-8")).hexdigest()}
+    atomic_write(checkpoint,json.dumps({"plan":plan,"bodies":checkpoint_bodies,"ledger":saved_ledger,
+                                       "pending_pdf":pending_pdf},ensure_ascii=False))
     publish_pdf(path)
+    checkpoint.unlink(missing_ok=True)
     return path
+
+def load_generation_checkpoint(path):
+    if path.stat().st_size>32_000_000:
+        raise GenerationError("Checkpoint exceeds the reading limit.")
+    saved=json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(saved,dict):
+        raise GenerationError("Checkpoint must contain an object.")
+    plan=validate_plan(saved["plan"])
+    bodies,saved_ledger=saved["bodies"],saved["ledger"]
+    if not isinstance(bodies,list) or len(bodies)>len(units(plan)):
+        raise GenerationError("Invalid checkpoint bodies.")
+    if not isinstance(saved_ledger,list) or len(saved_ledger)!=len(bodies):
+        raise GenerationError("Invalid checkpoint ledger.")
+    labels,entries=[],[]
+    for index,body in enumerate(bodies):
+        if not isinstance(body,str):
+            raise GenerationError("Invalid checkpoint body.")
+        labels.extend(lint_body(clean_body(body),f"s{index+1}:",labels))
+        entries.extend(extract_entries({"entries":saved_ledger[index]},body,index+1))
+    pending=saved.get("pending_pdf")
+    if pending is not None and (not isinstance(pending,dict) or
+            not isinstance(pending.get("name"),str) or
+            not re.fullmatch(r"[a-z0-9-]+\.tex",pending["name"]) or
+            not isinstance(pending.get("sha256"),str) or
+            not re.fullmatch(r"[0-9a-f]{64}",pending["sha256"])):
+        raise GenerationError("Invalid PDF publication checkpoint.")
+    return plan,bodies,labels,entries,saved_ledger,pending
 
 def main(argv=None):
     parser = argparse.ArgumentParser(

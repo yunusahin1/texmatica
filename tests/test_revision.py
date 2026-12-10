@@ -60,7 +60,7 @@ class RevisionTests(unittest.TestCase):
         review=Mock(return_value=(neighbor["text"]+revised_target,["deriv"]))
         with tempfile.TemporaryDirectory() as tmp:
             source=Path(tmp)/"math.tex"
-            source.write_text(SOURCE,encoding="utf-8")
+            source.write_bytes(SOURCE.replace("\n","\r\n").encode("utf-8"))
             output=revise_document(ai,source,"Correct the derivative only",review,main.atomic_write)
             self.assertEqual(output.read_text(encoding="utf-8"),SOURCE.replace("is $x$", "is $2x$"))
 

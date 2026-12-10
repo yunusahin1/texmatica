@@ -1,7 +1,7 @@
 """Targeted, non-destructive revision of standalone mathematical LaTeX."""
 import json
-from locks import exclusive
-from terminal_ui import stage
+from locks import exclusive, quarantine_checkpoint
+from terminal_ui import message, stage
 from retrieval import user_request, terms
 from effort import POLICY_VERSION, PREFERENCE, ACTIVE, resolve_mode, active_scope
 from model_management import reviewer_name
@@ -262,9 +262,11 @@ def explicit_section_removal(request,blocks):
 
     return chosen
 
-def restore_revision(checkpoint, blocks):
+def restore_revision(checkpoint, blocks, *, remove_ids=(), validate=None):
     """Validate persisted selection and ordered replacement records."""
     try:
+        if checkpoint.stat().st_size>32_000_000:
+            raise ValueError("Checkpoint exceeds the reading limit.")
         saved = json.loads(checkpoint.read_text(encoding="utf-8"))
         chosen = saved["chosen"]
         completed = saved["completed"]
@@ -274,10 +276,22 @@ def restore_revision(checkpoint, blocks):
                 or chosen != sorted(set(chosen)) or not isinstance(completed, list)
                 or len(completed) > len(chosen)):
             raise ValueError("Invalid selection or completed records.")
+        saved_texts={b["id"]:b["text"] for b in blocks}
         for index, entry in enumerate(completed):
-            if (not isinstance(entry, dict) or entry.get("id") != chosen[index]
+            if (not isinstance(entry, dict) or type(entry.get("id")) is not int or entry["id"] != chosen[index]
                     or not isinstance(entry.get("text"), str) or (entry["id"]==-1 and not entry["text"].strip())):
                 raise ValueError("Invalid saved replacement.")
+            block_id,text=entry["id"],entry["text"]
+            if block_id==-1:
+                validate_preamble(text)
+            elif not text.strip():
+                if block_id not in remove_ids:
+                    raise ValueError("Unexpected empty checkpoint replacement.")
+            elif validate is not None:
+                known=[label for other,value in saved_texts.items() if other>=0 and other!=block_id
+                       for label in labels(value)]
+                validate(text,known)
+            saved_texts[block_id]=text
         return set(chosen), completed
     except (ValueError, TypeError, KeyError, OSError) as exc:
         raise RevisionError(f"Invalid revision checkpoint. Remove {checkpoint} to restart: {exc}") from exc
@@ -301,10 +315,10 @@ def revise_document(ai, source_path, request, review, write, in_place=False, *, 
 
 INCLUDE_SCAN = re.compile(r"%[^\r\n]*|\\(input|include)\s*\{([^{}\r\n]+)\}|\\.")
 
-def expand_local_inputs(body, root):
+def expand_local_inputs(body, root, *, preamble=False):
     """Flatten literal local TeX includes, never follow paths outside the project."""
     root = root.resolve()
-    total = len(body)
+    total = len(body.encode("utf-8"))
     reads = 0
     def expand(text, stack):
         nonlocal total, reads
@@ -314,6 +328,8 @@ def expand_local_inputs(body, root):
             nonlocal total, reads
             if not match.group(1):
                 return match.group()
+            if preamble and match.group(1)=="include":
+                raise RevisionError("Use literal input commands for preamble fragments.")
             name = match.group(2).strip()
             relative = Path(name)
             if (relative.is_absolute() or ".." in relative.parts or "\\" in name
@@ -333,10 +349,14 @@ def expand_local_inputs(body, root):
             reads += 1
             if reads > 64:
                 raise RevisionError("Too many TeX includes.")
-            child = path.read_bytes().decode("utf-8")
-            total += len(child)
+            if not path.is_file():
+                raise RevisionError("Included source must be an existing regular .tex file.")
+            with path.open("rb") as handle:
+                data=handle.read(max(0,2_000_000-total)+1)
+            total+=len(data)
             if total > 2_000_000:
                 raise RevisionError("TeX project exceeds the supported source size.")
+            child=data.decode("utf-8")
             if DOCUMENT.search(uncomment(child)):
                 raise RevisionError("Included file must be a body fragment, not a complete document.")
             child = expand(child, stack + [path])
@@ -395,24 +415,38 @@ def _revise_document(ai, source_path, request, review, write, in_place=False, *,
         raise RevisionError("Reference an existing .tex file.")
     if not request.strip():
         raise RevisionError("Describe what to revise.")
-    source = source_path.read_bytes().decode("utf-8")
+    with source_path.open("rb") as handle:
+        source_bytes=handle.read(2_000_001)
+    if len(source_bytes)>2_000_000:
+        raise RevisionError("TeX source exceeds the supported source size.")
+    source=source_bytes.decode("utf-8")
     prefix, original_body, suffix = split_document(source, allow_includes=True)
-    if re.search(r"\\(?:input|include|subfile|includeonly)\b", uncomment(prefix)):
-        raise RevisionError("Preamble includes and includeonly are not supported.")
-    body, multi = expand_local_inputs(original_body, source_path.resolve().parent)
-    if multi and in_place:
-        raise RevisionError("Multi-file projects are revised into a separate standalone .tex copy.")
+    if re.search(r"\\includeonly\b",uncomment(prefix)):
+        raise RevisionError("Conditional includeonly selections are not supported.")
     marker = re.search(r"\\begin\s*\{document\}$", prefix)
     preamble, begin = prefix[:marker.start()], marker.group()
+    project=source_path.resolve().parent
+    preamble,preamble_multi=expand_local_inputs(preamble,project,preamble=True)
+    body,body_multi=expand_local_inputs(original_body,project)
+    multi=preamble_multi or body_multi
+    if multi and in_place:
+        raise RevisionError("Multi-file projects are revised into a separate standalone .tex copy.")
+    prefix=preamble+begin
     body_blocks = bounded_blocks(split_blocks(body))
     preamble_block = {"id": -1, "title": "Document preamble / title / page layout / packages", "text": preamble}
     blocks = [preamble_block] + body_blocks
     by_id = {b["id"]: b for b in blocks}
     remove_ids=explicit_section_removal(request,blocks)
     checkpoint = revision_checkpoint(ai, source_path, prefix + body + suffix, request, in_place)
+    chosen, completed = None, []
     if checkpoint.exists():
-        chosen, completed = restore_revision(checkpoint, blocks)
-    else:
+        try:
+            chosen, completed = restore_revision(checkpoint,blocks,remove_ids=remove_ids,validate=validate)
+        except RevisionError as exc:
+            archive=quarantine_checkpoint(checkpoint)
+            message(f"Invalid revision checkpoint preserved at {archive.name}. Starting again. {exc}",
+                    "yellow",error=True)
+    if chosen is None:
         chosen, completed = (remove_ids or select_blocks(ai, request, blocks)), []
     if any(len(b["text"]) > 10000 for b in blocks if b["id"] in chosen and b["id"] not in remove_ids):
         raise RevisionError("A selected indivisible paragraph or preamble is too long for safe revision.")
@@ -421,16 +455,7 @@ def _revise_document(ai, source_path, request, review, write, in_place=False, *,
         write(checkpoint, json.dumps({"chosen": sorted(chosen), "completed": completed}, ensure_ascii=False))
     if completed:
         for entry in completed:
-            block = by_id[entry["id"]]
-            if block["id"] == -1:
-                validate_preamble(entry["text"])
-            elif not entry["text"].strip():
-                if block["id"] not in remove_ids:
-                    raise RevisionError("Unexpected empty checkpoint replacement.")
-            elif validate is not None:
-                known = [label for b in body_blocks if b is not block for label in labels(b["text"])]
-                validate(entry["text"], known)
-            block["text"] = entry["text"]
+            by_id[entry["id"]]["text"]=entry["text"]
         stage(f"Resuming revision · {len(completed)} completed blocks")
     else:
         save()
@@ -466,11 +491,11 @@ def _revise_document(ai, source_path, request, review, write, in_place=False, *,
             revised, _ = review(ai, prompt, None, known)
             if not re.search(r"\b(?:copy|duplicate|repeat|reproduce)\b", user_request(request), re.I):
                 # Drop only verbatim copies of complete, unselected headings.
-                unchanged = {b["text"].strip() for b in neighbors if b["id"] not in chosen
+                unchanged = {b["text"].strip().replace("\r\n","\n") for b in neighbors if b["id"] not in chosen
                              and heading_at(b["text"].lstrip(), 0)}
                 if unchanged:
                     revised = "".join(b["text"] for b in split_blocks(revised)
-                                      if b["text"].strip() not in unchanged)
+                                      if b["text"].strip().replace("\r\n","\n") not in unchanged)
                     if not revised.strip():
                         raise RevisionError("Replacement only copied adjacent sections. Retry the revision.")
             block["text"] = preserve_spacing(block["text"], revised)

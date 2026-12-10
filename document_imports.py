@@ -21,6 +21,7 @@ MAX_IMAGE=8_000_000
 MAX_IMAGE_PIXELS=32_000_000
 MAX_PAGES=100
 IMPORT_DIR="imports"
+KNOWLEDGE_DIR="knowledge"
 
 def document_limit(suffix):
     if suffix in IMAGE_SUFFIXES:
@@ -93,17 +94,17 @@ def checked_document(path):
     return path
 
 def is_imported(path,root):
-    try:
-        Path(path).resolve().relative_to(Path(root).resolve()/IMPORT_DIR)
-        return True
-    except ValueError:
-        return False
+    resolved=Path(path).resolve()
+    root=Path(root).resolve()
+    return any(resolved.is_relative_to(root/folder) for folder in (IMPORT_DIR, KNOWLEDGE_DIR))
 
-def import_document(path,root):
+def import_document(path,root,*,collection=IMPORT_DIR):
+    if collection not in (IMPORT_DIR, KNOWLEDGE_DIR):
+        raise ValueError("Unknown reference collection.")
     source=checked_document(path)
-    folder=Path(root).resolve()/IMPORT_DIR
+    folder=Path(root).resolve()/collection
     if folder.is_symlink():
-        raise ValueError("The imports directory must not be a symbolic link.")
+        raise ValueError(f"The {collection} directory must not be a symbolic link.")
     folder.mkdir(exist_ok=True)
     limit=document_limit(source.suffix.lower())
     with source.open("rb") as handle:

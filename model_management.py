@@ -36,6 +36,13 @@ def validate_context(value):
         raise ValueError(f"Context must be between {MIN_CONTEXT:,} and {MAX_CONTEXT:,} tokens.")
     return value
 
+def estimate_prompt_tokens(byte_count,samples):
+    """Use measured tokenizer costs once several comparable prompts have run."""
+    if len(samples)<3:
+        return (byte_count+1)//2
+    high_ratio=max(tokens/size for size,tokens in samples)
+    return max((byte_count+2)//3, int(byte_count*high_ratio*1.25)+128)
+
 def reviewer_name(ai):
     value=getattr(ai,"reviewer",None)
     return value if isinstance(value,str) and value else None

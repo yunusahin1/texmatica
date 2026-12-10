@@ -9,8 +9,11 @@ description = "TeXMatica: a local AI workspace for mathematical LaTeX and PDF do
 requires-python = ">=3.9"
 dependencies = ["requests>=2.31", "rich>=13.7,<15", "prompt-toolkit>=3.0.52,<4", "pypdf>=5,<7"]
 
+[project.optional-dependencies]
+symbolic = ["sympy>=1.13,<2"]
+
 [project.scripts]
 texmatica = "main:main"
 
 [tool.setuptools]
-py-modules = ["main", "symbolic", "ledger", "revision", "texcheck", "locks", "quality", "workspace", "terminal_ui", "full_workspace", "conversation", "math_display", "system_clipboard", "retrieval", "publication", "project_context", "effort", "model_management", "document_imports", "file_picker"]
+py-modules = ["main", "symbolic", "symbolic_engine", "knowledge", "ledger", "revision", "texcheck", "locks", "quality", "workspace", "terminal_ui", "full_workspace", "conversation", "math_display", "system_clipboard", "retrieval", "publication", "project_context", "effort", "model_management", "document_imports", "file_picker"]

@@ -7,6 +7,12 @@ from conversation import Conversation
 from system_clipboard import copy_text
 
 class MathDisplayTests(unittest.TestCase):
+    def test_matrix_and_aligned_display_keep_rows(self):
+        display=render_math_markdown(r"\[\begin{bmatrix}1&2\\3&4\end{bmatrix}\]")
+        self.assertIn("[ 1  2 ]\n[ 3  4 ]",display)
+        aligned=render_math_markdown(r"\[\begin{aligned}x &= 2\\y &= 3\end{aligned}\]")
+        self.assertIn("x  = 2\ny  = 3",aligned)
+
     def test_math_symbols_and_scripts(self):
         self.assertEqual(render_math(r"a_i a_j+1=r_{ij}^2"),"aᵢ a_(j)+1=r_(ij)²")
         self.assertEqual(render_math(r"\frac{1}{2}+\sqrt{x^2}\leq\infty"),"½+√(x²)≤∞")

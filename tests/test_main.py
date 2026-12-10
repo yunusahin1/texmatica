@@ -24,6 +24,13 @@ def fake_ai(responses):
     return ai
 
 class MathDocumentTests(unittest.TestCase):
+    def test_assembly_keeps_one_matching_leading_heading_and_label(self):
+        plan={"title":"Proof","kind":"notes","notation":"",
+              "sections":[{"title":"Example","scope":"An example","subsections":[]}]}
+        source=main.assemble(plan,[r"\section{Example}\label{s1:example} A fact."])
+        self.assertEqual(source.count(r"\section{Example}"),1)
+        self.assertIn(r"\section{Example}\label{s1:example}",source)
+
     @patch("main.compiler_available",return_value=False)
     @patch("main.publish_pdf")
     def test_hierarchical_document_and_context(self,publish,available):

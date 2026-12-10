@@ -30,12 +30,12 @@ from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.styles import Style
 from prompt_toolkit.key_binding import KeyBindings
 
-COMMANDS = ("/help", "/files", "/open", "/status", "/compile", "/diff", "/undo",
+COMMANDS = ("/help", "/files", "/open", "/status", "/compile", "/calculate", "/knowledge", "/research", "/diff", "/undo",
             "/resume", "/new", "/last", "/retry", "/clear", "/view", "/model", "/mode", "/project", "/reviewer", "/context", "/stats", "/import", "/paste-image", "/attach", "/attachments", "/detach", "/history", "/edit", "/forget", "/exit")
 COMMAND_HELP = {
     "/help":"Commands and keyboard shortcuts", "/files":"Browse LaTeX documents",
     "/open":"Select a document", "/status":"Current workspace",
-    "/compile":"Build active PDF", "/diff":"Compare revisions", "/undo":"Select prior version",
+    "/compile":"Build active PDF", "/calculate":"Simplify or differentiate an exact expression", "/knowledge":"List or add local knowledge sources", "/research":"Ask using local knowledge sources", "/diff":"Compare revisions", "/undo":"Select prior version",
     "/resume":"Restore saved session", "/new":"Start a new session",
     "/last":"Detailed log of the last operation", "/retry":"Repeat the last request",
     "/clear":"Clear screen, keep session", "/view":"Open a PDF or TeX file in the desktop viewer",

@@ -1,6 +1,7 @@
 """Grounded mathematical memory and bounded document consistency auditing."""
 import json
 import re
+from collections import defaultdict
 
 KINDS = ("notation", "definition", "assumption", "theorem", "obligation")
 MAX_ENTRIES = 12
@@ -110,6 +111,33 @@ def audit_batches(entries, budget=MAX_AUDIT_CHARS):
     if batch:
         yield batch
 
+def cross_batch_entries(entries,batches,budget=MAX_AUDIT_CHARS):
+    """Add a bounded second look at related subjects split by the first pass."""
+    if len(batches)<2:
+        return []
+    membership=defaultdict(set)
+    for number,batch in enumerate(batches):
+        for entry in batch:
+            membership[entry["id"]].add(number)
+    topics=defaultdict(list)
+    for entry in sorted(entries,key=lambda e:e["unit"]):
+        for term in sorted(words(entry["subject"])):
+            if len(term)>=3:
+                topics[term].append(entry)
+    selected={}
+    cost=0
+    for topic in sorted(topics,key=lambda t:(len(topics[t]),t)):
+        group=topics[topic]
+        for left,right in zip(group,group[1:]+group[:1]):
+            if left["unit"]==right["unit"] or membership[left["id"]] & membership[right["id"]]:
+                continue
+            pair=[entry for entry in (left,right) if entry["id"] not in selected]
+            extra=sum(len(render_entry(entry))+1 for entry in pair)
+            if cost+extra<=budget:
+                selected.update((entry["id"],entry) for entry in pair)
+                cost+=extra
+    return list(selected.values())
+
 def audit_prompt(batch, notation):
     return (
         "Audit mathematical consistency among these grounded excerpts. "
@@ -144,7 +172,11 @@ def validate_audit(raw, batch):
 
 def audit_document(ai, entries, notation):
     issues, seen = [], set()
-    for batch in audit_batches(entries):
+    batches=list(audit_batches(entries))
+    cross_batch=cross_batch_entries(entries,batches)
+    if cross_batch:
+        batches.append(cross_batch)
+    for batch in batches:
         if len({entry["unit"] for entry in batch}) < 2:
             continue
         raw = json.loads(ai.generate(audit_prompt(batch, notation), AUDIT_SCHEMA, phase="Auditing cross-section consistency"))

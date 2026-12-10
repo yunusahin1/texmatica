@@ -1,11 +1,18 @@
 """Cross-platform advisory locks; OS releases them on interruption or crash."""
 import hashlib
 import os
+from uuid import uuid4
 from pathlib import Path
 from contextlib import contextmanager
 
 class LockError(RuntimeError):
     pass
+
+def quarantine_checkpoint(path):
+    """Preserve an invalid checkpoint while freeing its active name."""
+    archive=path.with_name(path.name+".invalid-"+uuid4().hex[:12])
+    path.rename(archive)
+    return archive
 
 @contextmanager
 def exclusive(key):

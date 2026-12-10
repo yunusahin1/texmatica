@@ -242,8 +242,12 @@ coverage rubrics. To run with an already installed local Gemma 4 model:
 
     python -m benchmarks.run --case calculus-polynomial --case homework-coverage
     python -m benchmarks.run
+    python -m benchmarks.run --resume benchmark-results/RUN-DIRECTORY
 
 Results are saved under benchmark-results/ with the generated TeX and JSON report.
+Use `--mode fast` for a shorter smoke run. Resume with the same settings
+and case selection. Completed cases stay in the report, with measured exact-check
+attempts and the existing independent rubric fields.
 The report records measured generation time, token counts, model-call counts,
 Python traced memory and Ollama's reported loaded-model/VRAM snapshot (not peak
 server memory), and optional isolated compile results. Mathematical correctness,
@@ -271,6 +275,15 @@ flagged in the source and terminal. They are not evidence of a mathematical
 mistake. Valid extracted calculations still undergo exact checking and trigger
 correction if they fail. A malformed optional verification or ledger response
 no longer causes an otherwise structurally valid unit to be discarded.
+
+Install the optional SymPy engine with `python -m pip install -e ".[symbolic]"`
+from the repository. Exact checks can then compare supported trigonometric and
+multivariate identities, derivatives, and antiderivatives using a bounded
+worker. In the workspace, try `Differentiate exp(x)*sin(x)` or
+`/calculate simplify (x^2-1)/(x-1)`. The accepted grammar uses integer literals,
+`x`, `y`, `z`, `pi`, arithmetic, and `sin`, `cos`, or `exp`.
+Simplification preserves the original expression's domain restrictions.
+Some equalities remain undecided. [SymPy simplification documentation](https://docs.sympy.org/latest/tutorials/intro-tutorial/simplification.html)
 
 ## Full-screen workspace
 
@@ -301,6 +314,17 @@ with file names and line ranges, within a shared context budget. This is
 lexical retrieval, not a claim of complete semantic reading. Unselected
 files, external assets and recursive includes are not automatically read.
 References are limited to four UTF-8 .tex files, each at most 2 MB.
+
+
+### Local knowledge base
+
+Add sources with `/knowledge add PATH` and ask with `/research QUERY` or
+`Using my knowledge base, explain …`. Sources are copied into the ignored
+`knowledge/` directory. Answers include the supplied excerpts' filenames
+and page or line ranges. Search uses keyword ranking by default. Set
+`TEXMATICA_EMBED_MODEL` to an installed local embedding model such as
+`all-minilm:latest` to rerank the bounded candidates semantically.
+[Ollama embedding API](https://docs.ollama.com/api/embed)
 
 
 ## Publication-quality documents

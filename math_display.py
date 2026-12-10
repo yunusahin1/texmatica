@@ -4,6 +4,7 @@ Unknown constructs stay readable as source; no TeX execution or evaluation.
 The original conversation and generated documents are not changed.
 """
 import re
+from prompt_toolkit.utils import get_cwidth
 
 SYMBOLS={
     "alpha":"α","beta":"β","gamma":"γ","delta":"δ","epsilon":"ε","varepsilon":"ε",
@@ -39,6 +40,21 @@ VULGAR={("1","2"):"½",("1","3"):"⅓",("2","3"):"⅔",("1","4"):"¼",("3","4"):
         ("1","5"):"⅕",("2","5"):"⅖",("3","5"):"⅗",("4","5"):"⅘",("1","6"):"⅙",("5","6"):"⅚",
         ("1","8"):"⅛",("3","8"):"⅜",("5","8"):"⅝",("7","8"):"⅞"}
 COMMAND=re.compile(r"\\([A-Za-z]+|.)",re.S)
+BLOCK_DELIMITERS={"matrix":("", ""),"pmatrix":("(",")"),"bmatrix":("[","]"),
+                  "Bmatrix":("{","}"),"vmatrix":("│","│"),"Vmatrix":("‖","‖"),
+                  "aligned":("", ""),"gathered":("", ""),"cases":("│","")}
+
+
+def render_rows(source, name):
+    rows=[re.split(r"(?<!\\)&", row) for row in re.split(r"\\\\",source.strip())]
+    if not 1<=len(rows)<=12 or not 1<=len(rows[0])<=8 or any(len(row)!=len(rows[0]) for row in rows):
+        return None
+    cells=[[render_math(cell.strip()) for cell in row] for row in rows]
+    widths=[max(map(get_cwidth,column)) for column in zip(*cells)]
+    left,right=BLOCK_DELIMITERS[name]
+    return "\n".join((left+" " if left else "")+
+                     "  ".join(cell+" "*(width-get_cwidth(cell)) for cell,width in zip(row,widths))+
+                     (" "+right if right else "") for row in cells)
 
 def script(text,kind):
     table=SUP if kind=="^" else SUB
@@ -76,6 +92,18 @@ class Parser:
         name=match.group(1)
         if name in SYMBOLS:
             return SYMBOLS[name]
+        if name=="begin":
+            match=re.match(r"\{([A-Za-z]+)\}",s[self.pos:])
+            if match and match.group(1) in BLOCK_DELIMITERS:
+                environment=match.group(1)
+                begin=self.pos+match.end()
+                closing=r"\end{"+environment+"}"
+                end=s.find(closing,begin)
+                if end>=0 and not re.search(r"\\(?:begin|end)\b",s[begin:end]):
+                    rendered=render_rows(s[begin:end],environment)
+                    if rendered is not None:
+                        self.pos=end+len(closing)
+                        return rendered
         if name in ("frac","dfrac","tfrac"):
             a,b=self.group(depth),self.group(depth)
             if not a or not b:
@@ -166,8 +194,10 @@ def render_math_markdown(text):
         if not rendered or chr(96) in rendered:
             return raw
         # Inline code shields mathematical underscores/asterisks from Markdown.
-        literal=chr(96)+rendered.replace("\n"," ")+chr(96)
         if match.lastgroup=="display":
-            return "\n\n"+literal+"\n\n"
-        return literal
+            if "\n" in rendered:
+                fence=chr(96)*3
+                return "\n\n"+fence+"text\n"+rendered+"\n"+fence+"\n\n"
+            return "\n\n"+chr(96)+rendered+chr(96)+"\n\n"
+        return chr(96)+rendered.replace("\n"," ")+chr(96)
     return SPAN.sub(replace,text)

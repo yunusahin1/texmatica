@@ -24,14 +24,19 @@
 
 - [x] Persistent interactive math workspace with natural-language create/revise/answer routing, explicit @file references, active document context, version diffs, non-destructive undo and session resume.
 - [x] Rich terminal interface, prompt history and local file/command completion, live Ollama streaming with genuine thinking/generating activity, elapsed time and model token statistics.
-- [ ] Improve interactive document retrieval beyond the first source excerpt; evaluate terminal UX with live Gemma 4.
+- [x] Verify multi-source retrieval and drafting during a live Gemma 4
+  terminal operation. The simulated terminal accepted an unsent draft in
+  24 ms and kept it while the answer cited both source files.
 
 - [x] Revise an existing standalone .tex file from a natural-language instruction; preserve unrelated blocks and original file by default; optional explicit in-place edit.
 - [x] Resume interrupted revisions automatically using source-content-bound checkpoints; re-audit the edited document and refresh generated consistency warnings.
 - [x] Split oversized revision blocks at safe paragraph boundaries; reject indivisible oversized paragraphs.
 - [x] Cross-platform advisory locks for matching generation checkpoints and referenced files.
 - [x] Preamble/title/layout revision and bounded local literal body include flattening into a standalone revised copy.
-- [ ] Support arbitrary multi-file projects, external assets and stale-checkpoint cleanup where needed.
+- [x] Flatten bounded literal preamble and body includes into a separate
+  standalone revision while preserving source fragments.
+- [ ] Support dynamic multi-file projects and external assets inside the
+  isolated compiler, and define cleanup for stale valid checkpoints.
 
 - [x] Adaptive two-level planning: short solutions versus chapters and subsections.
 - [x] Shared notation guide, bounded recent-context memory and unique reference labels.
@@ -41,7 +46,9 @@
 - [x] Unit tests for hierarchy, review/repair, interruption/resume and unchanged CLI.
 - [ ] Run live Gemma 4 smoke tests on short problems, homework and long-form books; record exact model, runtime, memory and output.
 - [x] Bounded recursive splitting after truncated unit responses, conservative prompt budget checks, and ordered label-safe assembly.
-- [ ] Improve actual token estimation and split extremely large source prompts.
+- [x] Use measured Ollama prompt token counts to improve later estimates for
+  comparable prompts. Keep the conservative fallback before calibration.
+- [ ] Split extremely large source prompts while preserving full task coverage.
 - [x] Optional isolated Docker compiler for creation, no network or host mounts, bounded source-local compiler repair and visible failure warnings.
 - [x] Isolated compiler-assisted revision repair confined to selected blocks.
 - [x] Add a real Docker compiler integration workflow with deterministic multilingual source fixtures.
@@ -56,12 +63,18 @@
 - [ ] Measure extraction coverage and fidelity against known answers; extend to other expression classes where justified.
 - [x] Add grounded definitions/theorems/assumptions/notation ledger, relevant prior-unit retrieval, checkpoint persistence, and bounded cross-unit consistency audit with visible warnings.
 - [x] Bounded targeted cross-unit repair with preserved labels and acceptance only after a better consistency audit.
-- [ ] Improve audit coverage beyond overlapping subject-sorted batches.
+- [x] Supplement the subject-sorted audit with a bounded pass over related
+  entries that landed in different batches.
 - [x] Grounded model-assisted homework coverage audit and visible explicit proof-obligation warnings.
-- [ ] Evaluate coverage recall, including solutions spread across several units.
+- [x] Ground homework exercise tracking in selected reference text and allow
+  exact answer excerpts from multiple units. Regression tests cover split answers.
+- [ ] Measure homework recall on a broad, independently labelled corpus.
 - [x] Flag duplicate and unresolved citation keys; restrict generated bibliographies to user-provided sources and warn that entries are not independently authenticated.
 - [x] Localized theorem/proof/front-matter labels for Turkish, German, French, Spanish, Portuguese, Russian and Greek; LuaLaTeX compiler with Unicode fonts.
-- [ ] Evaluate multilingual typesetting with other scripts and live model output.
+- [x] Compile Arabic and Simplified Chinese fixtures with LuaLaTeX under WSL2
+  and confirm script text appears in the PDFs. The needed script fonts must
+  be installed in the compiler environment.
+- [ ] Verify a broader range of live multilingual output and right-to-left layouts.
 
 ## P2 — Long document quality and efficiency
 
@@ -69,10 +82,15 @@
 - [x] Developer-only benchmark runner records model calls, elapsed time, Ollama token/duration metrics, Python traced peak memory, loaded model memory snapshots, compilation results, and independent manual-review rubrics.
 - [ ] Execute live benchmarks on actual Gemma 4 and complete independent rubric scoring.
 - [ ] Introduce deeper planning where evaluation demonstrates two levels are insufficient.
-- [ ] Compact long contexts, tune token allocation, and avoid unnecessary calls for trivial requests without sacrificing accuracy.
-- [ ] Harden checkpoint validation, concurrent-run isolation and corruption recovery.
+- [x] Bound recent outline context, keep short worked problems together,
+  and answer supported exact calculations without Ollama.
+- [x] Validate checkpoints before applying them, preserve invalid checkpoints
+  under archive names, and resume interrupted PDF publication without regenerating
+  its completed TeX.
 - [x] Cross-platform CI installation, CLI and unit tests on Linux, macOS and Windows (Python 3.9/3.12).
-- [ ] Expand interruption tests to every generation phase and verify platform matrix results.
+- [x] Add interruption coverage for planning, writing, critique, exact checks,
+  ledger extraction, compilation and publication. Host-specific recovery and
+  consistency-repair interruption cases still merit further testing.
 
 ## Definition of done
 
@@ -116,9 +134,9 @@ Keep the CLI unchanged while improving internals.
   and normalizing bare solution labels, this case used one unit and four model
   calls in 40 seconds. The first run used five units and 43 calls in 414 seconds
   and failed compilation.
-- [ ] Improve detection of headings repeated by the model inside generated
-  units and measure exact-check extraction coverage. The successful calculus
-  run repeated its section title and skipped one unreliable extraction.
+- [x] Suppress a duplicate generated wrapper when the body already opens with
+  the same heading. Retain the body's heading and label.
+- [ ] Measure exact-check extraction fidelity against labelled mathematical claims.
 - [ ] Expand live revision and repetition evaluation to long documents,
   both installed models, and multilingual homework.
 
@@ -131,10 +149,17 @@ Keep the CLI unchanged while improving internals.
    A handwritten-style JPEG test preserved the arithmetic and read a
    lowercase variable as uppercase. Broader handwriting benchmarks,
    source-grounded homework coverage, and a native clipboard round trip remain open.
-2. [ ] Safe SymPy integration and broader exact symbolic verification.
-3. [ ] Mathematical planning, tool execution, verification and bounded correction.
-4. [ ] Local mathematical knowledge base with semantic retrieval and source citations.
-5. [ ] Homework assistance with exercise-level coverage tracking and evaluation.
-6. [ ] Advanced terminal interaction and mathematical rendering.
-7. [ ] Performance and context optimization.
+2. [x] Optional SymPy integration with a closed expression grammar, resource
+   limits, exact identity and derivative checks, and inconclusive results.
+3. [x] Bounded mathematical planning and correction. Recognized calculation
+   requests use the local symbolic tool, and independently checked claim
+   failures feed the existing document repair loop.
+4. [x] Read-only local knowledge base, optional embedding reranking, and exact
+   source citations. Verified live with all-minilm and Gemma 4.
+5. [x] Exercise-level homework coverage tracking across selected sources and units.
+   Broad recall and partial-credit evaluation remain open above.
+6. [x] Terminal calculations, cited research, and multiline Unicode matrices
+   and aligned equations.
+7. [x] Measured prompt sizing, bounded outline context and compact planning for
+   short problems. Large-source splitting remains open above.
 8. [ ] Live mathematical benchmarks and production reliability.

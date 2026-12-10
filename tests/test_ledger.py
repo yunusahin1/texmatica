@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 import main
-from ledger import (LedgerError, extract_entries, relevant_memory,
+from ledger import (LedgerError, cross_batch_entries, extract_entries, relevant_memory,
                     audit_batches, validate_audit, audit_document)
 
 def record(body, unit, subject="norm", kind="definition"):
@@ -12,6 +12,13 @@ def record(body, unit, subject="norm", kind="definition"):
                                          "evidence": body}]}, body, unit)[0]
 
 class LedgerTests(unittest.TestCase):
+    def test_audit_reconnects_shared_subject_across_batches(self):
+        a=record("A norm is nonnegative.",1,"Euclidean norm")
+        b=record("A norm may be negative.",3,"vector norm")
+        c=record("Multiplication is associative.",2,"group multiplication")
+        self.assertEqual(cross_batch_entries([a,b,c],[[a,c],[b]]),[a,b])
+        self.assertEqual(cross_batch_entries([a,b,c],[[a,b,c]]),[])
+
     def test_grounding(self):
         self.assertEqual(record("A norm is nonnegative.", 1)["id"], "u1e1")
         with self.assertRaises(LedgerError):
