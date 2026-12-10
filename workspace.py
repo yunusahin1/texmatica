@@ -384,7 +384,9 @@ class Workspace:
         source=explicit[0] if explicit else self.active or (context_paths[0] if context_paths else None)
         # Check local references before asking the model to route the request.
         # Never silently answer a question without an expected attachment.
-        for path in dict.fromkeys(([source] if source else [])+context_paths):
+        # An active editable TeX file is not a reference for a create request;
+        # validate it only when the chosen action actually uses it.
+        for path in dict.fromkeys(context_paths):
             try:
                 checked_document(path)
             except ValueError as exc:
