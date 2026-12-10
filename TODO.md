@@ -98,6 +98,11 @@ Keep the CLI unchanged while improving internals.
 - [x] Editable failed and successful request history, deterministic named
   section removal, and bounded exact duplicate-prose consolidation. Session
   history remains available if the previous active document has disappeared.
+- [x] Live Gemma 4 revision smoke test changed an equation, added an example
+  and removed a named section and its subsection. Each revision published a
+  matching PDF and preserved prior versions. A separate document based on
+  imported LaTeX applied the same changes, and detaching the imported TeX and
+  PDF left both copies intact.
 - [x] Full-screen path completion and post-operation Explorer refresh run off
   the UI thread. Live terminal latency measurements remain open.
 - [x] WSL2 Bubblewrap compilation with TeX Live 2025, including LuaLaTeX Unicode,

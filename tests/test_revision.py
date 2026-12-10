@@ -51,6 +51,19 @@ class RevisionTests(unittest.TestCase):
             self.assertIn("Original block:", review.call_args.args[1])
             self.assertEqual(review.call_count, 1)
 
+    def test_revision_discards_verbatim_copy_of_unselected_neighbor(self):
+        _,body,_=split_document(SOURCE)
+        _,target,neighbor=split_blocks(body)
+        revised_target=target["text"].replace("is $x$", "is $2x$")
+        ai=Mock()
+        ai.generate.return_value='{"ids":[1]}'
+        review=Mock(return_value=(neighbor["text"]+revised_target,["deriv"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            source=Path(tmp)/"math.tex"
+            source.write_text(SOURCE,encoding="utf-8")
+            output=revise_document(ai,source,"Correct the derivative only",review,main.atomic_write)
+            self.assertEqual(output.read_text(encoding="utf-8"),SOURCE.replace("is $x$", "is $2x$"))
+
     def test_in_place_and_reference_failure(self):
         ai = Mock()
         ai.generate.return_value = '{"ids":[1]}'
