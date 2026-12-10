@@ -2,13 +2,19 @@ import os
 import unittest
 import tempfile
 from pathlib import Path
-from texcheck import available, compile_source, publish_pdf
+from unittest.mock import patch
+from texcheck import docker_available, compile_source, publish_pdf
 import main
 
 @unittest.skipUnless(os.getenv("TUTORIAL_RUN_TEX_TEST")=="1","optional Docker integration")
 class CompilerIntegration(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(docker_available(),"Build the isolated compiler image first.")
+        compiler = patch("texcheck.local_available", return_value=False)
+        compiler.start()
+        self.addCleanup(compiler.stop)
+
     def test_generated_structure(self):
-        self.assertTrue(available(),"Build the isolated compiler image first.")
         for language,title,body in [
             ("en","Analysis",r"\begin{theorem} If $x>0$, then $x^2>0$. \end{theorem}\begin{proof} Multiply by $x>0$. \end{proof}"),
             ("tr","Olasılık ve ölçü","Türkçe matematik: ölçü, örnek, çözüm, eşitsizlik."),

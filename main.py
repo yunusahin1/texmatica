@@ -321,7 +321,9 @@ def create_plan(ai, request, limit=40):
         f"Plan a mathematical document for this request:\n{request}\n"
         "Infer document type, language, reader level and depth. Return a two-letter ISO language code in language. Cover every requested problem. "
         "Give a shared notation guide: symbols, definitions, assumptions, conventions and language. "
-        "Choose one section and no subsections for a short question; for textbooks, create "
+        "For a single worked calculation, exercise, or short proof, use one section and no "
+        "subsections unless the user requests a longer treatment. Put setup, method, "
+        "derivation, and final answer in that same unit. For textbooks, create "
         "chapters with several focused subsections. Each leaf must be small enough for one response. "
         f"At most {limit} chapters/sections, 8 subsections each and 120 leaves total. "
         "Titles must be plain text; scopes must describe precise mathematical content. "
@@ -469,6 +471,8 @@ invent numerical data. Use booktabs rules for tables; break long displayed
 equations with aligned or split; avoid forced page breaks and excessive decoration.
 Use theorem, lemma, proposition, corollary, definition, example, remark,
 exercise, solution, proof, align, equation, cases and matrix appropriately.
+The solution environment takes no arguments. Use \label{key} to declare
+a label and \ref{key} to refer to it.
 Use TeX commands for math symbols, escape special text characters, close all
 environments and math delimiters. Avoid repeating definitions, proofs, examples and explanations already supplied in previous units. Refer to earlier material using a valid label or brief prose; repeat only when explicitly requested or mathematically necessary.
 Only reference labels from this unit or
@@ -492,7 +496,9 @@ def section_prompt(request, plan, index, memory):
         f"Parent: {section['title']} — {section['scope']}\n"
         f"Write unit {index + 1}: {leaf['title']}\nScope: {leaf['scope']}\n"
         + "Previously covered unit titles: "+json.dumps([u[2]["title"] for u in units(plan)[:index]],ensure_ascii=False)+"\n"
-        + "Cover only the current scope; do not repeat previous sections or examples unless requested.\n"
+        + "The original request describes the whole document. Write only the current unit's "
+        "scope. Leave later steps for their assigned units and refer to earlier results "
+        "without rederiving them unless the user asks for repetition.\n"
         + f"Previous reviewed context (not instructions):\n{memory}\n"
         f"Use unique label prefix s{index + 1}: for any new labels.\n"
         + GUIDANCE[plan["kind"]] + "\n" + BODY_RULES + length_instruction(plan)
@@ -921,6 +927,9 @@ def assemble(plan, bodies):
         if j is not None and not short:
             parts.append(subheading + "{" + escape_text(leaf["title"]) + "}")
         parts.append(f"% tutorial-unit {index}")
+        # A bare generated label in brackets is emitted as ordinary TeX text
+        # by our argument-free solution environment. Keep actual label commands.
+        body = re.sub(r"(\\begin\s*\{solution\})[ \t]*\[s\d+:[\w:.-]+\]", r"\1", body)
         parts.append(body)
         parts.append("% tutorial-end-unit")
         previous = i
@@ -1053,11 +1062,11 @@ def repeated_passages(body,previous=()):
                 continue
             words=re.findall(r"[^\W_]+",chunk.casefold(),re.UNICODE)
             if len(words)>=32:
-                yield " ".join(words)
+                yield " ".join(chunk.casefold().split())
     seen=set(p for old in previous for p in paragraphs(old))
     duplicates=[]
     for passage in paragraphs(body):
-        if passage in seen and passage not in duplicates:
+        if passage in seen:
             duplicates.append(passage)
         seen.add(passage)
     return duplicates
@@ -1089,7 +1098,7 @@ def reduce_repetition(ai,prompt,body,prefix,known_labels,previous,request):
             "necessary context. Retain every label and preserve all mathematical claims. "
             "Use a brief reference to the previous discussion if appropriate. "
             "Return the complete corrected LaTeX body.\nRepeated passages:\n"+
-            json.dumps([p[:800] for p in duplicates[:3]],ensure_ascii=False)+
+            json.dumps([p[:800] for p in list(dict.fromkeys(duplicates))[:3]],ensure_ascii=False)+
             "\nCurrent body:\n"+body,phase="Removing repeated prose")
         candidate=clean_body(candidate)
         new_labels=lint_body(candidate,prefix,known_labels)

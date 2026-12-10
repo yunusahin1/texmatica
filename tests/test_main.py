@@ -24,7 +24,9 @@ def fake_ai(responses):
     return ai
 
 class MathDocumentTests(unittest.TestCase):
-    def test_hierarchical_document_and_context(self):
+    @patch("main.compiler_available",return_value=False)
+    @patch("main.publish_pdf")
+    def test_hierarchical_document_and_context(self,publish,available):
         ai = fake_ai([json.dumps(PLAN)] + [v for body in BODIES for v in (body, body, '{"claims": []}', '{"entries": []}')])
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "documents"
@@ -72,6 +74,12 @@ class MathDocumentTests(unittest.TestCase):
         self.assertEqual(main.clean_body(fence + "latex\n$x$\n" + fence), "$x$")
         with self.assertRaises(main.GenerationError):
             main.clean_body(r"\input{secret}")
+
+    def test_solution_environment_drops_bare_label_argument(self):
+        body=r"\begin{solution}[s1:problem_statement]\label{s1:solution} $2+2=4$.\end{solution}"
+        source=main.assemble(PLAN,[body])
+        self.assertIn(r"\begin{solution}\label{s1:solution}",source)
+        self.assertNotIn("[s1:problem_statement]",source)
 
     def test_lint(self):
         valid = r"\begin{align} x&=1 \end{align} \(x^2\) \{ \% \label{s1:x}"

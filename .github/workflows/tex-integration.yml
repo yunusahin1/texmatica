@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'docker/**'
+      - '.dockerignore'
       - 'texcheck.py'
       - 'main.py'
       - 'quality.py'

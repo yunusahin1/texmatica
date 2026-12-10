@@ -71,8 +71,12 @@ def sandbox_args(bwrap):
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
         "TEXMFVAR": "/work/texmf-var", "TEXMFCONFIG": "/work/texmf-config",
-        "TEXMFCACHE": "/work/texmf-cache",
-        "openin_any": "p", "openout_any": "p",
+        # LuaLaTeX probes the cache by opening a file for writing. A relative
+        # path works with restricted TeX file writes and stays inside /work.
+        "TEXMFCACHE": "texmf-cache",
+        # LuaLaTeX reads system font and Unicode data by absolute path.
+        # Bubblewrap limits reads to the mounted system paths and private files.
+        "openin_any": "a", "openout_any": "p",
     }.items():
         args += ["--setenv", key, value]
     return args
@@ -195,7 +199,8 @@ def compile_source(source):
                 continue
             if outcome["ok"]:
                 return outcome
-            last = outcome
+            if last is None:
+                last = outcome
             log = outcome["log"]
             recoverable = startup_failure(log) or (Path(tools[1]).name == "pdflatex" and unicode_failure(log))
             if not recoverable:

@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 import main
-from revision import revise_document, RevisionError
+from revision import explicit_section_removal, revise_document, RevisionError, split_blocks
 from workspace import Workspace
 from terminal_ui import UI_SINK
 
@@ -40,6 +40,27 @@ class RequestEditingTests(unittest.TestCase):
             with self.assertRaises(main.GenerationError):
                 ws.perform("Create notes")
             self.assertEqual(ws.recalled_request(),"Create notes")
+
+    def test_history_resumes_after_active_document_is_moved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            ws=Workspace(Mock(),Mock(),Mock(),main.atomic_write,root)
+            ws.active=root/"moved.tex"
+            ws.versions=[ws.active]
+            ws.request_history=["Explain groups"]
+            ws.save()
+            ws.resume()
+            self.assertIsNone(ws.active)
+            self.assertEqual(ws.versions,[])
+            self.assertEqual(ws.recalled_request(),"Explain groups")
+
+    def test_remove_distinguishes_heading_levels_and_full_titles(self):
+        title="A"*180
+        body=rf"\section{{{title}B}} Section.\subsection{{{title}C}} Subsection.\section{{{title}C}} Other."
+        blocks=split_blocks(body)
+        self.assertEqual(explicit_section_removal("Remove section "+title+"C",blocks),{2})
+        self.assertEqual(explicit_section_removal("Remove subsection "+title+"C",blocks),{1})
+        self.assertEqual(explicit_section_removal("Remove section "+title,blocks),set())
 
     def test_remove_section_exact_title(self):
         source_text=r"\documentclass{article}\begin{document}\section{Definitions} Keep this.\section{Examples} Remove this.\subsection{More examples} Remove this too.\section{Proof} Keep this proof.\end{document}"
@@ -81,6 +102,8 @@ class RequestEditingTests(unittest.TestCase):
         paragraph=" ".join("This mathematical explanation discusses the underlying assumptions and provides a complete account of the relevant definitions and examples in the context of the topic at hand.".split()*2)
         self.assertEqual(len(main.repeated_passages(paragraph+"\n\n"+paragraph)),1)
         self.assertEqual(len(main.repeated_passages(paragraph,[paragraph])),1)
+        self.assertEqual(len(main.repeated_passages(paragraph+"\n\n"+paragraph,[paragraph])),2)
+        self.assertEqual(main.repeated_passages(paragraph.replace(".", "!"),[paragraph]),[])
         self.assertEqual(main.repeated_passages(r"$x=1$"+"\n\n"+r"$x=1$"),[])
         self.assertIn("Repeated prose detected",main.repetition_notice(paragraph,[paragraph]))
 

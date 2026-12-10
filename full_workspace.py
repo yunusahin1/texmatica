@@ -9,8 +9,7 @@ import time
 from pathlib import Path
 
 from prompt_toolkit.application import Application, get_app
-from prompt_toolkit.buffer import Buffer
-from prompt_toolkit.completion import Completer
+from prompt_toolkit.completion import ThreadedCompleter
 from prompt_toolkit.document import Document
 from prompt_toolkit.filters import Condition, has_focus
 from prompt_toolkit.formatted_text import FormattedText
@@ -87,7 +86,7 @@ class FullWorkspace:
         self.pending_models=[]
         self.editor=TextArea(multiline=True,height=Dimension(min=3,max=7,preferred=4),
             prompt=[("class:prompt","❯ ")],history=InMemoryHistory(),
-            completer=WorkspaceCompleter(self.files),complete_while_typing=False,
+            completer=ThreadedCompleter(WorkspaceCompleter(self.files)),complete_while_typing=False,
             wrap_lines=True,focus_on_click=True)
         self.conversation=Conversation()
         self.chat=Window(self.conversation,wrap_lines=False,always_hide_cursor=True)
@@ -201,9 +200,15 @@ class FullWorkspace:
         return [p.relative_to(self.ws.root) for p in sorted(folder.iterdir())[:200]
                 if p.is_file() and not p.is_symlink() and p.suffix.lower() in SUFFIXES]
 
-    def refresh_files(self):
-        self.rows=explorer_rows(self.ws.root,self.files())
+    def scan_files(self):
+        return explorer_rows(self.ws.root,self.files())
+
+    def set_file_rows(self,rows):
+        self.rows=rows
         self.selected=min(self.selected,max(0,len(self.rows)-1))
+
+    def refresh_files(self):
+        self.set_file_rows(self.scan_files())
 
     def current_rows(self):
         if self.sidebar_mode=="models":
@@ -526,11 +531,14 @@ class FullWorkspace:
                 UI_SINK.reset(a)
         try:
             await asyncio.to_thread(work)
+            try:
+                self.set_file_rows(await asyncio.to_thread(self.scan_files))
+            except OSError as exc:
+                self.append("Could not refresh Explorer: "+safe(exc),"warning")
         finally:
             self.busy=False
             self.snapshot=None
             self.notice="Edit recalled request, then Enter to send" if text.startswith("/edit") and self.editor.text else "Ready"
-            self.refresh_files()
             if text.startswith("/model ") or text.startswith("/open "):
                 self.sidebar_mode="files"
                 self.selected=0

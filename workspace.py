@@ -219,19 +219,22 @@ class Workspace:
         active=data.get("active")
         if active is not None and not isinstance(active,str):
             raise SessionError("Invalid saved active file.")
-        self.active=checked_path(active) if active else None
-        self.versions=[checked_path(p) for p in versions if Path(p).is_file() and Path(p).suffix.lower()==".tex"]
         attached=data.get("attachments",[])
         if not isinstance(attached,list) or len(attached)>MAX_FILES or any(not isinstance(p,str) for p in attached):
             raise SessionError("Invalid saved attachments.")
-        self.attachments=[checked_document(p) for p in attached if Path(p).is_file()]
         requests=data.get("requests",[h["request"] for h in history])
         if not isinstance(requests,list) or len(requests)>MAX_HISTORY or any(not isinstance(r,str) or len(r)>24000 for r in requests):
             raise SessionError("Invalid saved request history.")
+        active_path=checked_path(active) if active and Path(active).is_file() else None
+        version_paths=[checked_path(p) for p in versions if Path(p).is_file() and Path(p).suffix.lower()==".tex"]
+        attachment_paths=[checked_document(p) for p in attached if Path(p).is_file()]
+        self.active,self.versions,self.attachments=active_path,version_paths,attachment_paths
         self.request_history=requests
         self.last_request=requests[-1] if requests else None
         self.history=history
         message("Resumed saved session.")
+        if active and active_path is None:
+            message("Previous active document is unavailable. Use /open to select a document.")
 
     def status(self):
         message("Model: "+terminal_text(self.ai.model))
@@ -293,7 +296,7 @@ class Workspace:
         # Remove the corresponding exchange from future model context, not
         # the saved document, transcript display, or compilation checkpoint.
         self.history=[h for h in self.history if h["request"]!=request[:4000]]
-        if self.last_request==raw:
+        if self.last_request is not None and self.last_request[:24000]==raw:
             self.last_request=self.request_history[-1] if self.request_history else None
         self.save()
         message("Removed request from session context. Existing documents are unchanged.")
@@ -620,8 +623,9 @@ class Workspace:
 
     def perform(self,raw):
         self.last_request=raw
-        if not self.request_history or self.request_history[-1]!=raw:
-            self.request_history=(self.request_history+[raw[:24000]])[-MAX_HISTORY:]
+        saved_request=raw[:24000]
+        if not self.request_history or self.request_history[-1]!=saved_request:
+            self.request_history=(self.request_history+[saved_request])[-MAX_HISTORY:]
         self.save()
         task=TaskView("Understanding request")
         self.last_task=task

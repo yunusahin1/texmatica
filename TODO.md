@@ -45,7 +45,8 @@
 - [x] Optional isolated Docker compiler for creation, no network or host mounts, bounded source-local compiler repair and visible failure warnings.
 - [x] Isolated compiler-assisted revision repair confined to selected blocks.
 - [x] Add a real Docker compiler integration workflow with deterministic multilingual source fixtures.
-- [ ] Verify actual compilation of live Gemma 4 documents.
+- [x] Compile a live Gemma 4 calculus document under WSL2. Broader compilation
+  coverage remains open for homework, long-form and multilingual model output.
 - [ ] Evaluate mathematical correctness against a curated set of known solutions and proofs.
 
 ## P1 — Mathematical rigor
@@ -88,3 +89,42 @@ Keep the CLI unchanged while improving internals.
 4. [x] Project intelligence: bounded workspace-local TEXMATICA.md conventions, explicit request precedence, style defaults, per-request snapshots, checkpoint identity and session/CLI opt-out.
 5. [x] Intelligent generation modes: deterministic auto effort, fast/standard/deep/long review policies, session and CLI overrides, bounded long-form context and mode-bound checkpoints. Live performance benchmarking remains open.
 6. [x] Model management: reported capabilities, configurable/capped context, measured throughput, loaded-model memory snapshot, optional separate reviewer and reviewer-bound checkpoints. Live hardware benchmarking and automatic hardware-based sizing remain open.
+
+## Current workspace verification
+
+- [x] Windows native picker and read-only import from the Google Drive Desktop
+  `G:` drive exercised in WSL2. Automated tests cover the bounded Windows byte
+  bridge, cancellation, UNC paths and conversion fallbacks.
+- [x] Editable failed and successful request history, deterministic named
+  section removal, and bounded exact duplicate-prose consolidation. Session
+  history remains available if the previous active document has disappeared.
+- [x] Full-screen path completion and post-operation Explorer refresh run off
+  the UI thread. Live terminal latency measurements remain open.
+- [x] WSL2 Bubblewrap compilation with TeX Live 2025, including LuaLaTeX Unicode,
+  pdfLaTeX, PGFPlots and host-file isolation.
+- [x] Real Docker compilation of multilingual documents, diagrams,
+  bibliographies and PDF publication. Docker build context is limited to the
+  compiler inputs.
+- [x] Live `calculus-polynomial` benchmark on `gemma4:latest` produced an
+  editable TeX file and a two-page pdfLaTeX PDF. The result was checked against
+  the reference antiderivative and both bounds. After tightening the prompts
+  and normalizing bare solution labels, this case used one unit and four model
+  calls in 40 seconds. The first run used five units and 43 calls in 414 seconds
+  and failed compilation.
+- [ ] Improve detection of headings repeated by the model inside generated
+  units and measure exact-check extraction coverage. The successful calculus
+  run repeated its section title and skipped one unreliable extraction.
+- [ ] Expand live revision and repetition evaluation to long documents,
+  both installed models, and multilingual homework.
+
+## Ordered future roadmap
+
+1. [ ] Multimodal document intelligence for scans, mathematical images,
+   screenshots, handwriting and clipboard images using local vision models.
+2. [ ] Safe SymPy integration and broader exact symbolic verification.
+3. [ ] Mathematical planning, tool execution, verification and bounded correction.
+4. [ ] Local mathematical knowledge base with semantic retrieval and source citations.
+5. [ ] Homework assistance with exercise-level coverage tracking and evaluation.
+6. [ ] Advanced terminal interaction and mathematical rendering.
+7. [ ] Performance and context optimization.
+8. [ ] Live mathematical benchmarks and production reliability.

@@ -50,7 +50,7 @@ def heading_at(body,start):
         elif ch=="}":
             depth-=1
             if depth==0:
-                return match.group(1),body[match.end():pos].strip()[:180]
+                return match.group(1),body[match.end():pos].strip()
         pos+=1
     return None
 
@@ -81,6 +81,7 @@ def split_blocks(body):
             heading = heading_at(body,m.start())
             if heading:
                 level,title=heading
+                title=title[:180]
                 if level=="chapter":
                     chapter,section,subsection=title,"",""
                 elif level=="section":
@@ -233,10 +234,11 @@ def explicit_section_removal(request,blocks):
     with descendants includes its contiguous subsection blocks. The final
     whole-document reference check still governs acceptance.
     """
-    match=re.fullmatch(r"\s*(?:remove|delete|drop)\s+(?:the\s+)?(?:section|chapter|subsection)\s+(.+?)\s*[.!]?\s*",user_request(request),re.I)
+    match=re.fullmatch(r"\s*(?:remove|delete|drop)\s+(?:the\s+)?(section|chapter|subsection|subsubsection)\s+(.+?)\s*[.!]?\s*",user_request(request),re.I)
     if not match:
         return set()
-    name=match.group(1).strip().strip("\"'").casefold()
+    target_level=match.group(1).casefold()
+    name=match.group(2).strip().strip("\"'").casefold()
     # Match only actual heading commands, not arbitrary text or continuation
     # titles. Descendants are found by heading depth, including split blocks.
     levels={"chapter":0,"section":1,"subsection":2,"subsubsection":3}
@@ -250,7 +252,8 @@ def explicit_section_removal(request,blocks):
             level,title=heading
             catalog=re.sub(r" \((?:continued|long paragraph)\)$","",b["title"])
             headings.append((i,level,title,catalog))
-    matches=[h for h in headings if h[2].casefold()==name or h[3].casefold()==name]
+    matches=[h for h in headings if h[1]==target_level and
+             (h[2].casefold()==name or len(h[2])<=180 and h[3].casefold()==name)]
     if len(matches)!=1:
         return set()
     start,level,_,_=matches[0]
