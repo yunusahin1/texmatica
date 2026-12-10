@@ -353,6 +353,28 @@ def audit_comments(issues):
         lines.append(f"% Units {units_text}: {message}")
     return "\n".join(lines) + "\n"
 
+def audit_revision(ai, blocks):
+    """Refresh consistency warnings from the actual revised document, not old state."""
+    entries, issues = [], []
+    for block in blocks:
+        if not block["text"].strip():
+            continue
+        unit = block["id"] + 1
+        if len(block["text"]) > 10000:
+            issues.append({"units": [unit], "message": "Consistency audit skipped an oversized block."})
+            continue
+        try:
+            entries.extend(collect_ledger(ai, block["text"], unit))
+        except (GenerationError, ValueError) as exc:
+            issues.append({"units": [unit], "message": "Ledger extraction incomplete: " + str(exc)})
+    issues.extend(final_audit(ai, entries, {"notation": "Use the actual revised document's definitions and notation."}))
+    if issues:
+        print(f"Warning: {len(issues)} potential consistency or audit issue(s); see LaTeX comments.", flush=True)
+    return audit_comments(issues)
+
+def validate_revision_checkpoint(body, known_labels):
+    lint_body(clean_body(body), None, known_labels)
+
 PREAMBLE = r"""
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
@@ -515,7 +537,8 @@ def main(argv=None):
         host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
         ai = Ollama(model, host)
         if source is not None:
-            path = revise_document(ai, source, request, reviewed_unit, atomic_write, args.in_place)
+            path = revise_document(ai, source, request, reviewed_unit, atomic_write, args.in_place,
+                                   audit=audit_revision, validate=validate_revision_checkpoint)
             print(f"Revised: {path}")
         else:
             path = generate_document(ai, request)

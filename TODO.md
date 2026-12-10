@@ -10,7 +10,8 @@
 ## P0 — Reliability and quality
 
 - [x] Revise an existing standalone .tex file from a natural-language instruction; preserve unrelated blocks and original file by default; optional explicit in-place edit.
-- [ ] Extend revision to preamble edits, multi-file projects, oversized sections, revision checkpointing and a fresh global consistency audit.
+- [x] Resume interrupted revisions automatically using source-content-bound checkpoints; re-audit the edited document and refresh generated consistency warnings.
+- [ ] Extend revision to preamble edits, multi-file projects, oversized sections, concurrent-run locking and checkpoint cleanup.
 
 - [x] Adaptive two-level planning: short solutions versus chapters and subsections.
 - [x] Shared notation guide, bounded recent-context memory and unique reference labels.

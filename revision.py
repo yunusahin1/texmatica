@@ -1,5 +1,6 @@
 """Targeted, non-destructive revision of standalone mathematical LaTeX."""
 import json
+import hashlib
 import re
 from datetime import datetime
 from pathlib import Path
@@ -118,7 +119,53 @@ def preserve_spacing(original, revised):
     trailing = re.search(r"\s*$", original).group()
     return leading + revised.strip() + trailing
 
-def revise_document(ai, source_path, request, review, write, in_place=False):
+REVISION_CACHE_VERSION = 1
+
+def revision_checkpoint(ai, source_path, source, request, in_place):
+    identity = {
+        "version": REVISION_CACHE_VERSION,
+        "path": str(source_path.resolve()),
+        "source_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
+        "request": request.strip(),
+        "in_place": in_place,
+        "model": str(ai.model), "host": str(ai.url),
+        "context": str(ai.context), "tokens": str(ai.tokens),
+    }
+    key = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    return source_path.parent / ".tutorial-cache" / ("revision-" + key + ".json")
+
+def restore_revision(checkpoint, blocks):
+    """Validate persisted selection and ordered replacement records."""
+    try:
+        saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+        chosen = saved["chosen"]
+        completed = saved["completed"]
+        eligible = {b["id"] for b in blocks if b["text"].strip()}
+        if (not isinstance(chosen, list) or not chosen
+                or any(type(i) is not int or i not in eligible for i in chosen)
+                or chosen != sorted(set(chosen)) or not isinstance(completed, list)
+                or len(completed) > len(chosen)):
+            raise ValueError("Invalid selection or completed records.")
+        for index, entry in enumerate(completed):
+            if (not isinstance(entry, dict) or entry.get("id") != chosen[index]
+                    or not isinstance(entry.get("text"), str) or not entry["text"].strip()):
+                raise ValueError("Invalid saved replacement.")
+        return set(chosen), completed
+    except (ValueError, TypeError, KeyError, OSError) as exc:
+        raise RevisionError(f"Invalid revision checkpoint. Remove {checkpoint} to restart: {exc}") from exc
+
+def clear_old_audit(prefix):
+    """Remove only the specific generated warning header, not ordinary comments."""
+    header = "% Mathematical consistency review: potential issues; verify manually."
+    lines = prefix.splitlines(keepends=True)
+    if lines and lines[0].rstrip("\r\n") == header:
+        i = 1
+        while i < len(lines) and re.match(r"^% Units (?:unknown|\d+(?:, \d+)*): ", lines[i]):
+            i += 1
+        return "".join(lines[i:])
+    return prefix
+
+def revise_document(ai, source_path, request, review, write, in_place=False, *, audit=None, validate=None):
     """Change only selected body blocks, preserve preamble and original by default."""
     source_path = Path(source_path)
     if source_path.suffix.lower() != ".tex" or not source_path.is_file():
@@ -128,13 +175,33 @@ def revise_document(ai, source_path, request, review, write, in_place=False):
     source = source_path.read_bytes().decode("utf-8")
     prefix, body, suffix = split_document(source)
     blocks = split_blocks(body)
-    chosen = select_blocks(ai, request, blocks)
+    checkpoint = revision_checkpoint(ai, source_path, source, request, in_place)
+    if checkpoint.exists():
+        chosen, completed = restore_revision(checkpoint, blocks)
+    else:
+        chosen, completed = select_blocks(ai, request, blocks), []
     # Refuse oversized blocks rather than silently omit text or truncate a section.
     if any(len(b["text"]) > 10000 for b in blocks if b["id"] in chosen):
         raise RevisionError("A selected section is too long for safe revision. Split it into smaller sections first.")
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    def save():
+        write(checkpoint, json.dumps({"chosen": sorted(chosen), "completed": completed},
+                                     ensure_ascii=False))
+    if completed:
+        for entry in completed:
+            block = blocks[entry["id"]]
+            if validate is not None:
+                # Include original labels from other blocks; final document check follows.
+                known = [label for b in blocks if b is not block for label in labels(b["text"])]
+                validate(entry["text"], known)
+            block["text"] = entry["text"]
+        print(f"Resuming revision: {len(completed)} completed blocks.", flush=True)
+    else:
+        save()
+    done = {entry["id"] for entry in completed}
     print(f"Revising {len(chosen)} of {len(blocks)} document blocks...", flush=True)
     for block in blocks:
-        if block["id"] not in chosen:
+        if block["id"] not in chosen or block["id"] in done:
             continue
         others = [b for b in blocks if b is not block]
         known = [label for b in others for label in labels(b["text"])]
@@ -158,10 +225,20 @@ def revise_document(ai, source_path, request, review, write, in_place=False):
         print(f"Revising: {block['title']}", flush=True)
         revised, _ = review(ai, prompt, None, known)
         block["text"] = preserve_spacing(block["text"], revised)
+        completed.append({"id": block["id"], "text": block["text"]})
+        save()
     result = "".join(b["text"] for b in blocks)
-    check_references(result)
-    if result == body:
-        raise RevisionError("No changes were made. Specify what should be revised.")
+    try:
+        check_references(result)
+        if result == body:
+            raise RevisionError("No changes were made. Specify what should be revised.")
+    except RevisionError:
+        # Do not repeatedly resume a known-invalid completed revision.
+        checkpoint.unlink(missing_ok=True)
+        raise
+    if audit is not None:
+        comments = audit(ai, split_blocks(result))
+        prefix = comments + clear_old_audit(prefix)
     if in_place:
         destination = source_path
         if source_path.read_bytes().decode("utf-8") != source:
@@ -170,6 +247,7 @@ def revise_document(ai, source_path, request, review, write, in_place=False):
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         destination = source_path.with_name(f"{source_path.stem}-revised-{stamp}.tex")
     write(destination, prefix + result + suffix)
+    checkpoint.unlink(missing_ok=True)
     return destination
 
 def parse_reference(request):

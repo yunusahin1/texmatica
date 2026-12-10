@@ -79,11 +79,18 @@ using the revised file for subsequent edits. To explicitly replace the original:
 
     tutorial --file documents/analysis.tex --in-place "Correct the theorem statement."
 
+Interrupted revisions resume automatically when you repeat the same command
+with the same source contents, model and settings. Completed blocks are stored
+locally in a hidden .tutorial-cache directory beside the source; successful
+revisions remove their checkpoint. Changing the source starts a new revision.
+The revised document receives a fresh bounded consistency audit; incomplete
+checks or suspected contradictions appear as source comments. Ordinary user
+comments are preserved. Avoid concurrent revisions of the same file.
+
 Revision currently supports standalone UTF-8 .tex files with standard LaTeX
 body syntax, not multi-file projects, oversized sections, or preamble redesign.
 Selection and review are model-based; verify edits and compile trusted source
-yourself. It is not a TeX compiler. Existing consistency comments may need
-rechecking after revision.
+yourself. It is not a TeX compiler.
 
 ## Development
 
