@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from prompt_toolkit.mouse_events import MouseEvent, MouseEventType, MouseButton, MouseModifier
 from prompt_toolkit.data_structures import Point
 from conversation import Conversation
@@ -57,6 +58,17 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(chat.messages,[])
         self.assertTrue(chat.follow)
         self.assertEqual(chat.top,0)
+
+    def test_append_reuses_existing_markdown_layout(self):
+        chat=self.populated()
+        with patch.object(chat,"_render_message",wraps=chat._render_message) as render_message:
+            chat.append("One new answer","answer")
+            render(chat)
+            self.assertEqual(render_message.call_count,1)
+            render(chat,42,12)
+            self.assertEqual(render_message.call_count,1+len(chat.messages))
+        chat.clear()
+        self.assertEqual(chat.render_cache,{})
 
     def test_long_wrapped_line_scrolls(self):
         chat=Conversation()

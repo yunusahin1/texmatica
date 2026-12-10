@@ -410,3 +410,5 @@ Fast has no separate review pass. Planning, writing, repairs and arithmetic
 extraction still use the author. Reviewer selection is session-local and
 included in checkpoint identities. A second model does not guarantee
 mathematical correctness. It may load additional weights and consume memory.
+
+Input focus recovery: typing or pasting while the transcript or Explorer has focus automatically returns to the input field. F3 explicitly focuses input; Ctrl+L restores focus and forces a terminal redraw without losing the draft. While a request runs, you can draft the next one, but it is not submitted until the current operation finishes. Conversation layouts are cached per message at the current terminal width.

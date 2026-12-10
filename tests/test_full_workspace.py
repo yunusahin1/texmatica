@@ -59,6 +59,47 @@ class FullWorkspaceTests(unittest.TestCase):
                             run.cancel()
         asyncio.run(scenario())
 
+    def test_typing_and_paste_recover_input_focus(self):
+        async def scenario():
+            with tempfile.TemporaryDirectory() as tmp:
+                ws=Workspace(Mock(model="gemma4"),Mock(),Mock(),atomic_write,Path(tmp))
+                with create_pipe_input() as pipe:
+                    screen=FullWorkspace(ws,input=pipe,output=DummyOutput())
+                    async def type_commands():
+                        await asyncio.sleep(.15)
+                        # Explicitly focus the transcript, then type a request
+                        # without switching terminal tabs or pressing F3.
+                        screen.app.layout.focus(screen.chat)
+                        pipe.send_text("hello")
+                        for _ in range(100):
+                            if screen.editor.text=="hello":
+                                break
+                            await asyncio.sleep(.02)
+                        self.assertEqual(screen.editor.text,"hello")
+                        self.assertTrue(screen.app.layout.has_focus(screen.editor))
+                        screen.app.layout.focus(screen.chat)
+                        pipe.send_text("\x1b[200~ world\x1b[201~")
+                        for _ in range(100):
+                            if screen.editor.text=="hello world":
+                                break
+                            await asyncio.sleep(.02)
+                        self.assertEqual(screen.editor.text,"hello world")
+                        pipe.send_text("\x0c")
+                        await asyncio.sleep(.1)
+                        self.assertEqual(screen.editor.text,"hello world")
+                        self.assertTrue(screen.app.layout.has_focus(screen.editor))
+                        screen.editor.text=""
+                        pipe.send_text("/exit\r")
+                    run=asyncio.create_task(screen.app.run_async())
+                    writer=asyncio.create_task(type_commands())
+                    try:
+                        await asyncio.wait_for(writer,8)
+                        self.assertEqual(await asyncio.wait_for(run,5),0)
+                    finally:
+                        if not run.done():
+                            run.cancel()
+        asyncio.run(scenario())
+
     def test_task_events_without_nested_live(self):
         events=[]
         token=UI_SINK.set(lambda kind,value:events.append((kind,value)))

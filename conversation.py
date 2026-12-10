@@ -39,6 +39,7 @@ class Conversation(UIControl):
         self.lines=[]
         self.anchors=[]
         self.dirty=True
+        self.render_cache={}
         self.selection_start=None
         self.selection_end=None
         self.dragging=False
@@ -73,6 +74,7 @@ class Conversation(UIControl):
 
     def clear(self):
         self.messages.clear()
+        self.render_cache.clear()
         self.clear_selection()
         self.lines=[]
         self.anchors=[]
@@ -123,10 +125,18 @@ class Conversation(UIControl):
                 old_selection.append((self.anchors[point[0]],point[1]))
         if width!=self.width:
             self.clear_selection()
+            self.render_cache.clear()
         lines=[]; anchors=[]
         content_width=max(1,width-4)
+        # Reuse existing Markdown layouts at the current width. Only new
+        # messages require typesetting, and evicted messages release memory.
+        current_ids={message.ident for message in self.messages}
+        self.render_cache={key:value for key,value in self.render_cache.items() if key in current_ids}
         for message in self.messages:
-            rendered=self._render_message(message,content_width)
+            rendered=self.render_cache.get(message.ident)
+            if rendered is None:
+                rendered=self._render_message(message,content_width)
+                self.render_cache[message.ident]=rendered
             for index,row in enumerate(rendered):
                 lines.append(row)
                 anchors.append((message.ident,index))

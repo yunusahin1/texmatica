@@ -16,6 +16,7 @@ from prompt_toolkit.filters import Condition, has_focus
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import Layout, HSplit, VSplit, Window, Float, FloatContainer
 from prompt_toolkit.layout.containers import ConditionalContainer
 from prompt_toolkit.layout.controls import FormattedTextControl
@@ -108,7 +109,7 @@ class FullWorkspace:
             Frame(self.chat,title=lambda:"Conversation" if self.conversation.follow else "Conversation · reading history"),
             Window(FormattedTextControl(self.conversation_nav),height=1),
             Window(FormattedTextControl(self.status_text),height=Dimension(min=1,max=3,preferred=3),wrap_lines=True),
-            Frame(self.editor,title="Ask TeXMatica")])
+            Frame(self.editor,title=self.input_title)])
         layout=HSplit([
             Window(FormattedTextControl(self.header),height=1),
             Window(FormattedTextControl(self.actions),height=1),
@@ -118,6 +119,7 @@ class FullWorkspace:
             content=CompletionsMenu(max_height=8,scroll_offset=1))])
         self.app=Application(layout=Layout(floats,focused_element=self.editor),
             key_bindings=keys,full_screen=True,mouse_support=True,refresh_interval=.2,
+            before_render=self.ensure_visible_focus,min_redraw_interval=.025,
             style=Style.from_dict({"header":"bold ansicyan","dim":"ansibrightblack",
                 "prompt":"bold ansicyan","frame.border":"ansicyan","frame.label":"bold ansicyan",
                 "selected":"bg:ansicyan ansiblack","tex":"ansicyan","pdf":"ansigreen",
@@ -128,6 +130,30 @@ class FullWorkspace:
                 "chat.selection":"bg:ansicyan ansiblack",
                 "completion-menu.completion.current":"bg:ansicyan ansiblack"}),
             input=input,output=output)
+
+    def input_title(self):
+        if get_app().layout.has_focus(self.editor):
+            return "Ask TeXMatica · typing enabled" if not self.busy else "Ask TeXMatica · draft next request"
+        return "Ask TeXMatica · F3 or type to focus"
+
+    def focus_input(self):
+        self.conversation.dragging=False
+        self.app.layout.focus(self.editor)
+        self.app.invalidate()
+
+    def ensure_visible_focus(self,app):
+        # A resize can hide the currently focused Explorer. Do not leave
+        # keyboard focus on a control that is no longer visible.
+        if app.layout.has_focus(self.tree) and (
+                not self.sidebar_visible or app.output.get_size().columns<72):
+            app.layout.focus(self.editor)
+
+    def redraw_input(self):
+        # Recover terminal cursor/mouse state without exiting the alternate
+        # screen, clearing the draft, or interrupting a running operation.
+        self.focus_input()
+        self.app.renderer.reset(leave_alternate_screen=False)
+        self.app.invalidate()
 
     def append(self,text,role="system"):
         value=safe(text).strip()
@@ -194,7 +220,7 @@ class FullWorkspace:
 
     def footer(self):
         active=self.ws.active.name if self.ws.active else "New document"
-        return FormattedText([("class:dim"," "+safe(active)+" · F2 files · F3 input · F4 chat · PgUp/PgDn scroll · Ctrl+End latest · F7 copy all")])
+        return FormattedText([("class:dim"," "+safe(active)+" · F2 files · F3 input · F4 chat · PgUp/PgDn scroll · Ctrl+End latest · F7 copy all · Ctrl+L redraw")])
 
     def status_text(self):
         if self.busy:
@@ -250,10 +276,13 @@ class FullWorkspace:
             return
         kind,_,path=rows[self.selected]
         if kind=="model":
+            self.focus_input()
             self.submit("/model "+path)
         elif kind=="pdf" or (kind=="tex" and view_source):
+            self.focus_input()
             self.submit("/view "+str(path))
         elif kind=="tex":
+            self.focus_input()
             self.submit("/open "+str(path))
 
     def bindings(self):
@@ -261,10 +290,19 @@ class FullWorkspace:
         @keys.add("enter",filter=has_focus(self.editor),eager=True)
         def send(event):
             if self.editor.buffer.complete_state:
-                self.editor.buffer.cancel_completion()
+                buffer=self.editor.buffer
+                selected=buffer.complete_state.current_completion
+                if selected is not None:
+                    buffer.apply_completion(selected)
+                else:
+                    buffer.cancel_completion()
                 return
             text=self.editor.text.strip()
-            if text and not self.busy:
+            if text and self.busy:
+                self.notice="Request in progress · your draft is retained; send when ready"
+                self.app.invalidate()
+                return
+            if text:
                 self.editor.buffer.append_to_history()
                 self.editor.text=""
                 self.submit(text)
@@ -280,9 +318,24 @@ class FullWorkspace:
                 self.app.layout.focus(self.tree)
             else:
                 self.submit("/files")
-        @keys.add("f3")
+        @keys.add("f3",eager=True)
         def input_focus(event):
-            self.app.layout.focus(self.editor)
+            self.focus_input()
+        @keys.add("c-l",eager=True)
+        def redraw(event):
+            self.redraw_input()
+        @keys.add(Keys.Any,filter=~has_focus(self.editor))
+        def return_to_input(event):
+            # Ordinary typing after clicking the transcript or Explorer
+            # resumes editing. Explicit navigation bindings still win.
+            text=event.data
+            if text and text.isprintable():
+                self.focus_input()
+                self.editor.buffer.insert_text(text)
+        @keys.add(Keys.BracketedPaste,filter=~has_focus(self.editor),eager=True)
+        def paste_to_input(event):
+            self.focus_input()
+            self.editor.buffer.insert_text(event.data.replace("\r\n","\n").replace("\r","\n"))
         @keys.add("f4")
         def transcript_focus(event):
             self.app.layout.focus(self.chat)
@@ -446,7 +499,10 @@ class FullWorkspace:
             if text.startswith("/model ") or text.startswith("/open "):
                 self.sidebar_mode="files"
                 self.selected=0
-                self.app.layout.focus(self.editor)
+            # Respect deliberate conversation navigation during generation.
+            # Otherwise return to input after file/command interactions.
+            if text!="/model" and not self.app.layout.has_focus(self.chat):
+                self.focus_input()
             self.app.invalidate()
 
     def run(self):
