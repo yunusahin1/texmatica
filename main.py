@@ -51,6 +51,7 @@ class Ollama:
         self.context = context
         self.tokens = tokens
         self.timeout = timeout
+        self.metrics = []
 
     def generate(self, prompt, schema=None):
         payload = {
@@ -79,6 +80,8 @@ class Ollama:
             ) from exc
         if not isinstance(data, dict) or data.get("error"):
             raise GenerationError(f"Invalid Ollama response: {data}")
+        self.metrics.append({k:data[k] for k in ("prompt_eval_count","eval_count","total_duration","load_duration")
+                             if type(data.get(k)) is int and data[k]>=0})
         if data.get("done") is not True or data.get("done_reason") == "length":
             raise OutputTruncated("Incomplete model output; the unit may need to be split.")
         answer = data.get("response")

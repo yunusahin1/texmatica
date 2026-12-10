@@ -124,3 +124,23 @@ and inverses. They verify extracted representations, not general proofs.
 
     python -m pip install -e .
     python -m unittest discover -s tests
+
+## Developer benchmarks
+
+The normal user interface remains one prompt. The optional developer benchmark
+suite has 13 curated cases and exact reference calculations, plus manual proof and
+coverage rubrics. To run with an already installed local Gemma 4 model:
+
+    python -m benchmarks.run --case calculus-polynomial --case homework-coverage
+    python -m benchmarks.run
+
+Results are saved under benchmark-results/ with the generated TeX and JSON report.
+The report records measured generation time, token counts, model-call counts,
+Python traced memory and Ollama's reported loaded-model/VRAM snapshot (not peak
+server memory), and optional isolated compile results. Mathematical correctness,
+coverage and consistency rubrics remain unscored until independently reviewed.
+Reference checks test the curated answers, not the generated documents themselves.
+
+For real isolated compiler integration tests, build the Docker image as above
+and run the test suite with TUTORIAL_RUN_TEX_TEST=1, or use the dedicated GitHub
+Actions workflow. Standard unit tests need neither Ollama nor Docker.

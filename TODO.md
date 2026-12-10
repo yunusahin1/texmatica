@@ -47,12 +47,14 @@
 
 ## P2 — Long document quality and efficiency
 
-- [ ] Build a benchmark suite spanning calculus, algebra, analysis, probability, geometry, optimization and mathematical ML.
-- [ ] Measure compile success, correctness, scope coverage, notation consistency, latency and context usage.
+- [x] Curated benchmark suite spanning calculus, algebra, analysis, probability, geometry, optimization, mathematical ML, homework, long-form books and multilingual output; deterministic exact reference checks.
+- [x] Developer-only benchmark runner records model calls, elapsed time, Ollama token/duration metrics, Python traced peak memory, loaded model memory snapshots, compilation results, and independent manual-review rubrics.
+- [ ] Execute live benchmarks on actual Gemma 4 and complete independent rubric scoring.
 - [ ] Introduce deeper planning where evaluation demonstrates two levels are insufficient.
 - [ ] Compact long contexts, tune token allocation, and avoid unnecessary calls for trivial requests without sacrificing accuracy.
 - [ ] Harden checkpoint validation, concurrent-run isolation and corruption recovery.
-- [ ] Test interruption during every generation phase and add cross-platform installation checks.
+- [x] Cross-platform CI installation, CLI and unit tests on Linux, macOS and Windows (Python 3.9/3.12).
+- [ ] Expand interruption tests to every generation phase and verify platform matrix results.
 
 ## Definition of done
 

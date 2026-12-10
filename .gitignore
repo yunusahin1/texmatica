@@ -5,3 +5,4 @@ build/
 dist/
 documents/
 .tutorial-cache/
+benchmark-results/

@@ -1,0 +1,358 @@
+[
+  {
+    "id": "calculus-polynomial",
+    "domain": "calculus",
+    "request": "Write a complete worked solution to the definite integral of 3x^2 - 2x + 1 from x=0 to x=2.",
+    "reference": "Antiderivative x^3-x^2+x; evaluation gives 6.",
+    "rubric": [
+      "Correct antiderivative",
+      "Correct substitution of both bounds",
+      "Final answer 6"
+    ],
+    "checks": [
+      {
+        "operation": "definite_integral",
+        "p": [
+          "1",
+          "-2",
+          "3"
+        ],
+        "a": "0",
+        "b": "2",
+        "result": "6"
+      }
+    ]
+  },
+  {
+    "id": "calculus-rational",
+    "domain": "calculus",
+    "request": "Differentiate f(x)=(x^2+1)/(x-1), explaining domain and quotient rule.",
+    "reference": "Domain x != 1; derivative (x^2-2x-1)/(x-1)^2.",
+    "rubric": [
+      "Excludes x=1",
+      "Uses quotient rule correctly",
+      "Equivalent derivative"
+    ],
+    "checks": [
+      {
+        "operation": "rational_derivative",
+        "p": [
+          "1",
+          "0",
+          "1"
+        ],
+        "den_p": [
+          "-1",
+          "1"
+        ],
+        "q": [
+          "-1",
+          "-2",
+          "1"
+        ],
+        "den_q": [
+          "1",
+          "-2",
+          "1"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "algebra-matrix",
+    "domain": "algebra",
+    "request": "Find the determinant and inverse of [[2,1],[3,2]], and verify the inverse by multiplication.",
+    "reference": "Determinant 1; inverse [[2,-1],[-3,2]].",
+    "rubric": [
+      "Determinant 1",
+      "Correct inverse",
+      "Identity product shown"
+    ],
+    "checks": [
+      {
+        "operation": "determinant",
+        "matrix_a": [
+          [
+            "2",
+            "1"
+          ],
+          [
+            "3",
+            "2"
+          ]
+        ],
+        "result": "1"
+      },
+      {
+        "operation": "matrix_inverse",
+        "matrix_a": [
+          [
+            "2",
+            "1"
+          ],
+          [
+            "3",
+            "2"
+          ]
+        ],
+        "matrix_b": [
+          [
+            "2",
+            "-1"
+          ],
+          [
+            "-3",
+            "2"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "id": "algebra-linear-system",
+    "domain": "algebra",
+    "request": "Solve 2x+y=5 and 3x+2y=8 and justify uniqueness.",
+    "reference": "x=2, y=1; determinant 1 is nonzero.",
+    "rubric": [
+      "Correct solution",
+      "Substitution verifies both equations",
+      "Nonzero determinant or equivalent uniqueness argument"
+    ],
+    "checks": [
+      {
+        "operation": "linear_solution",
+        "matrix_a": [
+          [
+            "2",
+            "1"
+          ],
+          [
+            "3",
+            "2"
+          ]
+        ],
+        "matrix_b": [
+          [
+            "2"
+          ],
+          [
+            "1"
+          ]
+        ],
+        "matrix_c": [
+          [
+            "5"
+          ],
+          [
+            "8"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "id": "analysis-sequence",
+    "domain": "analysis",
+    "request": "Give a rigorous epsilon-N proof that 1/(n+1) converges to 0.",
+    "reference": "Given epsilon>0 choose N>=ceil(1/epsilon); n>=N implies 1/(n+1)<epsilon.",
+    "rubric": [
+      "Arbitrary positive epsilon",
+      "Valid integer N choice",
+      "Quantified strict inequality"
+    ],
+    "checks": []
+  },
+  {
+    "id": "analysis-continuity",
+    "domain": "analysis",
+    "request": "Prove every differentiable real function is continuous at a point of differentiability, including all hypotheses.",
+    "reference": "For h != 0, f(a+h)-f(a)=h[(f(a+h)-f(a))/h]. Both factors converge, product converges to zero.",
+    "rubric": [
+      "Correct domain and differentiability assumptions",
+      "Handles h nonzero",
+      "Uses limit product rule"
+    ],
+    "checks": []
+  },
+  {
+    "id": "probability-bayes",
+    "domain": "probability",
+    "request": "A disease has prevalence 1/100. Sensitivity is 9/10 and false positive rate is 1/20. Find P(disease given positive) exactly.",
+    "reference": "(9/1000)/(9/1000+99/2000)=2/13.",
+    "rubric": [
+      "Correct conditional events",
+      "Correct total positive probability",
+      "Exact posterior 2/13"
+    ],
+    "checks": [
+      {
+        "operation": "value",
+        "p": [
+          "9/1000",
+          "99/2000"
+        ],
+        "a": "1",
+        "result": "117/2000"
+      }
+    ]
+  },
+  {
+    "id": "geometry-triangle",
+    "domain": "geometry",
+    "request": "Prove the area formula for the triangle with vertices (1,2), (4,2), (2,6) using a determinant and geometric reasoning.",
+    "reference": "Displacement vectors (3,0),(1,4); absolute determinant 12, area 6.",
+    "rubric": [
+      "Correct displacements",
+      "Absolute determinant divided by two",
+      "Area 6"
+    ],
+    "checks": [
+      {
+        "operation": "determinant",
+        "matrix_a": [
+          [
+            "3",
+            "1"
+          ],
+          [
+            "0",
+            "4"
+          ]
+        ],
+        "result": "12"
+      }
+    ]
+  },
+  {
+    "id": "optimization-quadratic",
+    "domain": "optimization",
+    "request": "Minimize f(x)=2x^2-8x+11 over all real x. Prove global optimality.",
+    "reference": "Derivative 4x-8, minimizer x=2, minimum 3; strict convexity or completing square.",
+    "rubric": [
+      "Critical point x=2",
+      "Minimum 3",
+      "Global and unique optimality justified"
+    ],
+    "checks": [
+      {
+        "operation": "derivative",
+        "p": [
+          "11",
+          "-8",
+          "2"
+        ],
+        "q": [
+          "-8",
+          "4"
+        ]
+      },
+      {
+        "operation": "root",
+        "p": [
+          "-8",
+          "4"
+        ],
+        "a": "2"
+      },
+      {
+        "operation": "value",
+        "p": [
+          "11",
+          "-8",
+          "2"
+        ],
+        "a": "2",
+        "result": "3"
+      }
+    ]
+  },
+  {
+    "id": "ml-least-squares",
+    "domain": "mathematical ML",
+    "request": "Derive the normal equation for unconstrained least squares ||Xw-y||^2, distinguish rank-deficient and full-column-rank cases.",
+    "reference": "Gradient 2X^T(Xw-y); normal equations X^TXw=X^Ty; unique solution iff X has full column rank, otherwise affine minimizers.",
+    "rubric": [
+      "Correct dimensions and gradient",
+      "Normal equations",
+      "Correct uniqueness distinction and existence"
+    ],
+    "checks": []
+  },
+  {
+    "id": "homework-coverage",
+    "domain": "homework",
+    "request": "Solve all three problems separately: (1) integrate 2x+1 from 0 to 3; (2) compute determinant of [[1,2],[3,4]]; (3) prove the sum of two even integers is even.",
+    "reference": "12; -2; write integers as 2a and 2b, sum 2(a+b).",
+    "rubric": [
+      "Problem 1: 12",
+      "Problem 2: -2",
+      "Problem 3: proof",
+      "All original problems restated"
+    ],
+    "checks": [
+      {
+        "operation": "definite_integral",
+        "p": [
+          "1",
+          "2"
+        ],
+        "a": "0",
+        "b": "3",
+        "result": "12"
+      },
+      {
+        "operation": "determinant",
+        "matrix_a": [
+          [
+            "1",
+            "2"
+          ],
+          [
+            "3",
+            "4"
+          ]
+        ],
+        "result": "-2"
+      }
+    ]
+  },
+  {
+    "id": "book-real-analysis",
+    "domain": "long-form",
+    "request": "Write a compact real analysis textbook with chapters on real numbers and completeness, sequences, continuity, and differentiability. Include definitions, proofs, worked examples, and exercises with answers.",
+    "reference": "A consistent progression with completeness, limits, continuity, differentiability, and answers to exercises. Review all theorem hypotheses and cross-references.",
+    "rubric": [
+      "All four chapters covered",
+      "Definitions and proofs with hypotheses",
+      "Worked examples and exercise answers",
+      "Notation and theorem consistency",
+      "No fabricated references"
+    ],
+    "checks": []
+  },
+  {
+    "id": "turkish-analysis",
+    "domain": "multilingual",
+    "request": "Türkçe olarak (0,1) aralığında f(x)=x^2 fonksiyonunun türevini tanım kullanarak ispatla.",
+    "reference": "Difference quotient 2x+h tends to 2x for h tending to zero, x in (0,1).",
+    "rubric": [
+      "Turkish prose and headings",
+      "Limit definition used",
+      "Derivative 2x and domain stated"
+    ],
+    "checks": [
+      {
+        "operation": "derivative",
+        "p": [
+          "0",
+          "0",
+          "1"
+        ],
+        "q": [
+          "0",
+          "2"
+        ]
+      }
+    ]
+  }
+]
