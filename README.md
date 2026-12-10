@@ -486,7 +486,9 @@ removal, including its contiguous subsections; reference validation rejects
 removal that would create dangling references. Original files remain unchanged.
 
 Generation prompts explicitly distinguish current scope from previously covered
-units. Substantial exact repeated prose is detected and reported as a notice;
-necessary mathematical repetition is not automatically removed. Semantic
+units. Substantial exact repeated prose triggers one bounded consolidation pass,
+accepted only if the duplicate count decreases, labels are retained, and
+structural and mathematical checks pass. Otherwise a notice is shown.
+Necessary mathematical repetition is not automatically removed. Semantic
 repetition can still occur. Ask to remove repeated explanations for a targeted
 revision.

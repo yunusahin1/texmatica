@@ -65,6 +65,18 @@ class RequestEditingTests(unittest.TestCase):
                 revise_document(Mock(),source,"Remove section A",Mock(),main.atomic_write)
             self.assertEqual(source.read_text(encoding="utf-8"),text)
 
+    def test_repetition_repair_is_bounded_and_validated(self):
+        paragraph=" ".join("A group has a binary operation and satisfies the axioms of associativity identity and inverses which determine the structure and support all subsequent mathematical arguments.".split()*2)
+        body=paragraph+"\n\n"+paragraph
+        ai=Mock()
+        ai.generate.side_effect=[paragraph,'{"claims":[]}']
+        self.assertEqual(main.reduce_repetition(ai,"Explain",body,"s1:",[],[],"Write notes"),paragraph)
+        self.assertEqual(ai.generate.call_count,2)
+        ai.reset_mock(side_effect=True)
+        ai.generate.return_value=r"See \ref{missing}."
+        self.assertIn("Repeated prose detected",main.reduce_repetition(ai,"Explain",body,"s1:",[],[],"Write notes"))
+        self.assertEqual(ai.generate.call_count,1)
+
     def test_substantial_repetition_not_short_math(self):
         paragraph=" ".join("This mathematical explanation discusses the underlying assumptions and provides a complete account of the relevant definitions and examples in the context of the topic at hand.".split()*2)
         self.assertEqual(len(main.repeated_passages(paragraph+"\n\n"+paragraph)),1)

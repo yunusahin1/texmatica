@@ -1069,6 +1069,40 @@ def repetition_notice(body,previous=()):
     return verification_note(body,"Repeated prose detected: "+str(len(duplicates))+
                              " substantial passage(s). Review or ask to remove repeated material.")
 
+def reduce_repetition(ai,prompt,body,prefix,known_labels,previous,request):
+    """One bounded repair only for substantial exact duplicates.
+
+    Never remove duplicates by slicing source. Accept a rewrite only when
+    all labels are retained, duplicate count decreases, and checks pass.
+    """
+    duplicates=repeated_passages(body,previous)
+    if not duplicates:
+        return body
+    if re.search(r"\b(?:repeat|restate|recapitulate|recap)\b",user_request(request),re.I):
+        return body
+    stage("Consolidating repeated mathematical explanations")
+    try:
+        candidate=ai.generate(
+            prompt+"\nRemove unnecessary repeated prose only. The following normalized "
+            "passages are repeated within this unit or in previous units; consolidate "
+            "them without removing definitions, hypotheses, proofs, examples, or "
+            "necessary context. Retain every label and preserve all mathematical claims. "
+            "Use a brief reference to the previous discussion if appropriate. "
+            "Return the complete corrected LaTeX body.\nRepeated passages:\n"+
+            json.dumps([p[:800] for p in duplicates[:3]],ensure_ascii=False)+
+            "\nCurrent body:\n"+body,phase="Removing repeated prose")
+        candidate=clean_body(candidate)
+        new_labels=lint_body(candidate,prefix,known_labels)
+        if (set(new_labels)==set(LABEL.findall(visible_latex(body))) and
+                len(candidate)>=0.45*len(body) and
+                len(repeated_passages(candidate,previous))<len(duplicates)):
+            failures,warning=verified_claims(ai,candidate)
+            if not failures:
+                return repetition_notice(verification_note(candidate,warning),previous)
+    except (GenerationError,ValueError,TypeError):
+        pass
+    return repetition_notice(body,previous)
+
 def _generate_document(ai, request, directory):
     request = request.strip()
     if not request:
@@ -1119,7 +1153,7 @@ def _generate_document(ai, request, directory):
             message(f"Checkpoint retained: {len(bodies)}/{len(leaves)} completed units. "
                     "Repeat the same request with unchanged model, mode, context and reference sources to resume.","yellow",error=True)
             raise
-        body=repetition_notice(body,bodies)
+        body=reduce_repetition(ai,prompt,body,f"s{index+1}:",labels,bodies,request)
         new_entries = []
         if len(leaves) > 1:
             try:
