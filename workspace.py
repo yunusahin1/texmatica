@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 from locks import exclusive
 from retrieval import retrieve, context_budget, MAX_FILES
+from project_context import FILENAME, read_project, initialize, enabled_by_default, with_project
 from texcheck import publish_pdf
 from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff, TaskView, show_help, show_files, clear_screen, interactive, is_wsl, browse_documents, choose_model, UI_SINK, check_cancelled
 
@@ -31,6 +32,9 @@ Workspace commands:
   /open PATH        Set the active .tex file without modifying it
   /view [PATH]      Open a generated PDF or TeX file in your desktop viewer
   /model [NAME]     Choose or switch to an installed Ollama model
+  /project         Inspect local writing preferences
+  /project init    Create TEXMATICA.md without overwriting existing rules
+  /project off/on  Disable or enable project defaults for this session
   /status           Show the active file and session status
   /compile          Compile the active file to PDF (no model request)
   /diff             Compare the active file with its preceding version
@@ -169,6 +173,7 @@ class Workspace:
         self.last_task=None
         self.last_request=None
         self.model_explicit=False
+        self.project_enabled=enabled_by_default()
 
     def save(self):
         state={"version":1,"active":str(self.active) if self.active else None,
@@ -203,6 +208,7 @@ class Workspace:
         message("Workspace: "+terminal_text(self.root))
         message("Active file: "+(terminal_text(self.active) if self.active else "(none)"))
         message(f"Recent requests: {len(self.history)}")
+        message("Project defaults: "+("disabled" if not self.project_enabled else "available" if (self.root/FILENAME).is_file() else "not configured"))
 
     def select(self,path):
         self.active=checked_path(path)
@@ -235,27 +241,28 @@ class Workspace:
             raise SessionError("No active document. Use @file.tex or /open PATH.")
         return action
 
-    def reference_context(self,paths,request):
+    def reference_context(self,paths,request,project_request=None):
         if not paths:
             return ""
         stage_count=len(paths)
         from terminal_ui import stage
         stage(f"Retrieving relevant sections · {stage_count} document(s)")
-        context,records=retrieve(paths,request,context_budget(self.ai,request),self.root)
+        context,records=retrieve(paths,request,context_budget(self.ai,project_request if project_request is not None else request),self.root)
         for record in records:
             stage(f"Reference · {record['file']}:{record['lines'][0]}–{record['lines'][1]} · {record['section']}")
         return context
 
-    def answer(self,request,source):
+    def answer(self,request,source,project_request=None):
         paths=source if isinstance(source,list) else [source] if source else []
-        excerpt=self.reference_context(paths,request)
+        enriched=project_request if project_request is not None else request
+        excerpt=self.reference_context(paths,request,enriched)
         return self.ai.generate(
             "Respond conversationally as a mathematical assistant. Do not modify files or claim "
             "that you have read content outside the supplied excerpts. For questions about documents, "
             "ground your answer in the excerpts, cite file and line ranges, and acknowledge missing sections. "
             "Be mathematically rigorous. Use Markdown and delimit math using $...$ or display math. "
             "If a document edit is required, tell the user what to ask.\n"
-            f"Recent history: {self.memory()}\nUser request: {request}"+excerpt, phase="Preparing answer")
+            f"Recent history: {self.memory()}\nUser request: {enriched}"+excerpt, phase="Preparing answer")
 
     def turn(self,raw):
         refs,request=references(raw)
@@ -267,16 +274,23 @@ class Workspace:
             if explicit:
                 self.select(explicit[0])
             return
+        # Read one immutable preference snapshot per request. Routing remains
+        # based solely on the current request and selected source.
+        preferences=read_project(self.root) if self.project_enabled else ""
+        enriched=with_project(request,preferences)
+        if preferences:
+            from terminal_ui import stage
+            stage("Project defaults · TEXMATICA.md")
         action=self.route(request,source)
         if action=="answer":
-            answer=self.answer(request,explicit or ([source] if source else []))
+            answer=self.answer(request,explicit or ([source] if source else []),enriched)
             render_answer(answer)
             if explicit and explicit[0]!=self.active:
                 self.active=explicit[0]
                 self.versions=[self.active]
             result=answer
         elif action=="create":
-            request_for_model=request+self.reference_context(explicit,request)
+            request_for_model=enriched+self.reference_context(explicit,request,enriched)
             path=self.create(self.ai,request_for_model)
             self.active=Path(path).resolve()
             self.versions=[self.active]
@@ -285,7 +299,7 @@ class Workspace:
         else:
             # First reference (or active document) is the only mutation target.
             # The revision engine receives bounded excerpts from other files.
-            request_for_model=request+self.reference_context(explicit[1:],request)
+            request_for_model=enriched+self.reference_context(explicit[1:],request,enriched)
             path=self.revise(self.ai,source,request_for_model)
             if source!=self.active:
                 self.versions=[source]
@@ -363,6 +377,18 @@ class Workspace:
             open_document(path)
         elif command=="/model":
             self.select_model(arg)
+        elif command=="/project":
+            if arg=="init":
+                path=initialize(self.root)
+                message("Created: "+terminal_text(path)+"\nEdit this file to set your mathematical conventions.")
+            elif arg in ("off","on"):
+                self.project_enabled=arg=="on"
+                message("Project defaults "+("enabled" if self.project_enabled else "disabled")+" for this session.")
+            elif not arg:
+                content=read_project(self.root)
+                message(("Project defaults "+("enabled" if self.project_enabled else "disabled")+"\n"+content) if content else "No project preferences. Use /project init to create TEXMATICA.md.")
+            else:
+                raise SessionError("Usage: /project [init|on|off]")
         elif command=="/status":
             self.status()
         elif command=="/compile":

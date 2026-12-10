@@ -10,6 +10,7 @@ import requests
 from locks import exclusive, LockError
 from workspace import Workspace, load_model_preference, references, checked_path
 from retrieval import user_request, retrieve, context_budget
+from project_context import read_project, with_project, enabled_by_default
 from publication import STYLES, choose_style, style_preamble, diagram_preamble, bibliography_preamble, external_diagram_command
 from terminal_ui import Activity, stage, message, result, check_cancelled
 from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
@@ -947,6 +948,7 @@ def main(argv=None):
     parser.add_argument("request", nargs="*", help="Mathematical request (or enter it interactively).")
     parser.add_argument("-f", "--file", type=Path, help="Existing .tex file to revise.")
     parser.add_argument("--in-place", action="store_true", help="Replace the referenced file instead of making a revised copy.")
+    parser.add_argument("--no-project", action="store_true", help="Ignore local TEXMATICA.md preferences for this invocation.")
     parser.add_argument("--model", help="Use a specific installed Ollama model for this invocation.")
     parser.add_argument("--continue", dest="resume_session", action="store_true", help="Resume the last interactive workspace session.")
     args = parser.parse_args(argv)
@@ -965,6 +967,7 @@ def main(argv=None):
             workspace = Workspace(ai, generate_document, edit, atomic_write,
                                   errors=(GenerationError, LockError))
             workspace.model_explicit = bool(explicit_model)
+            workspace.project_enabled = enabled_by_default() and not args.no_project
             return workspace.run(resume=args.resume_session)
         if args.request:
             request = " ".join(args.request)
@@ -983,11 +986,16 @@ def main(argv=None):
         refs,request=references(joined)
         if source is None and refs:
             source=refs.pop(0)
-        if refs:
-            context,_=retrieve([checked_path(p) for p in refs],request,context_budget(ai,request))
-            request+=context
         if not request.strip():
             raise GenerationError("Enter a mathematical topic or revision request.")
+        preferences=read_project(Path.cwd()) if enabled_by_default() and not args.no_project else ""
+        enriched=with_project(request,preferences)
+        if preferences:
+            stage("Project defaults · TEXMATICA.md")
+        if refs:
+            context,_=retrieve([checked_path(p) for p in refs],request,context_budget(ai,enriched))
+            enriched+=context
+        request=enriched
         if args.in_place and source is None:
             raise GenerationError("--in-place requires a file reference.")
         if source is not None:

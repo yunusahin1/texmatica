@@ -28,7 +28,7 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.key_binding import KeyBindings
 
 COMMANDS = ("/help", "/files", "/open", "/status", "/compile", "/diff", "/undo",
-            "/resume", "/new", "/last", "/retry", "/clear", "/view", "/model", "/exit")
+            "/resume", "/new", "/last", "/retry", "/clear", "/view", "/model", "/project", "/exit")
 COMMAND_HELP = {
     "/help":"Commands and keyboard shortcuts", "/files":"Browse LaTeX documents",
     "/open":"Select a document", "/status":"Current workspace",
@@ -36,7 +36,7 @@ COMMAND_HELP = {
     "/resume":"Restore saved session", "/new":"Start a new session",
     "/last":"Detailed log of the last operation", "/retry":"Repeat the last request",
     "/clear":"Clear screen, keep session", "/view":"Open a PDF or TeX file in the desktop viewer",
-    "/model":"Choose an installed Ollama model", "/exit":"Exit TeXMatica",
+    "/model":"Choose an installed Ollama model", "/project":"Inspect or initialize project writing defaults", "/exit":"Exit TeXMatica",
 }
 ACTIVE_TASK = ContextVar("texmatica_active_task", default=None)
 UI_SINK = ContextVar("texmatica_ui_sink", default=None)

@@ -1,15 +1,19 @@
 """Deterministic publication layouts for self-contained mathematical LaTeX."""
 import re
 from retrieval import user_request
+from project_context import project_style
 
 STYLES=("classic","lecture","compact")
 
 def choose_style(request,plan):
-    # Only explicit user text selects a named preset. Reference excerpts do not.
+    # Explicit user preference wins, then local project default, then automatic layout.
     text=user_request(request)
     match=re.search(r"\b(?:publication\s+)?style\s*[:=]\s*(classic|lecture|compact)\b",text,re.I)
     if match:
         return match.group(1).lower()
+    preferred=project_style(request)
+    if preferred:
+        return preferred
     if plan.get("kind") in ("homework","worksheet") or 0<plan.get("target_pages",0)<=2:
         return "compact"
     if plan.get("kind") in ("notes","book"):

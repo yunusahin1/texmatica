@@ -327,3 +327,36 @@ keys and multiple bibliography sections. Entries are not independently
 authenticated. TeXMatica reports significant horizontal overflows after PDF
 creation. Compilation cannot establish that diagrams or mathematical
 statements are correct.
+
+
+## Project intelligence
+
+Run /project init once inside your workspace to create an editable
+TEXMATICA.md. TeXMatica reads that single UTF-8 file at the start of each
+natural-language operation, applying its mathematical writing defaults to
+generation, revision and conversational answers. It does not search parent
+directories or follow symlinks, includes, URLs or commands in the file.
+
+Example:
+
+    # My number theory project
+    Style: lecture
+    - Write in English at graduate level.
+    - Use \mathbb{N} for positive integers.
+    - State all divisibility and coprimality assumptions.
+    - Give complete proofs and label important equations.
+
+The current request overrides project preferences; in particular an explicit
+"style: compact" overrides a project Style: line. Defaults cannot determine
+which files get edited or change the explicit page target. Revisions retain
+unrelated blocks. The request and preference snapshot are included in the
+checkpoint identity, so changing conventions starts a fresh checkpoint
+rather than mixing outputs.
+
+Use /project to inspect the file, /project off or /project on to toggle
+defaults for the current session, or launch with --no-project. Setting
+TEXMATICA_NO_PROJECT=1 disables defaults for new invocations. The file is
+limited to 2400 UTF-8 bytes to protect the local model's context budget.
+Keep credentials and private data out of writing preferences; the text is
+sent to the configured Ollama server. No global configuration, extra
+dependency or database is required.

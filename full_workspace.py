@@ -185,7 +185,7 @@ class FullWorkspace:
 
     def actions(self):
         return FormattedText([self.action("Files","/files"),self.action("Model","/model"),
-            self.action("View PDF","/view"),self.action("Compile","/compile"),
+            self.action("View PDF","/view"),self.action("Compile","/compile"),self.action("Project","/project"),
             self.action("Help","/help")])
 
     def sidebar_hint(self):
