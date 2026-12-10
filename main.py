@@ -9,7 +9,7 @@ from pathlib import Path
 import requests
 from locks import exclusive, LockError
 from workspace import Workspace, load_model_preference
-from terminal_ui import Activity, stage, message, result
+from terminal_ui import Activity, stage, message, result, check_cancelled
 from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
 from revision import revise_document, parse_reference, RevisionError, check_references
 from texcheck import available as compiler_available, compile_source, error_unit, CompileError, publish_pdf, compiler_diagnostic, startup_failure
@@ -85,6 +85,7 @@ class Ollama:
         return [models[name] for name in sorted(models,key=str.casefold)]
 
     def generate(self, prompt, schema=None, *, phase="Generating"):
+        check_cancelled()
         payload = {
             "model": self.model, "system": SYSTEM, "prompt": prompt,
             "stream": False,
@@ -120,6 +121,7 @@ class Ollama:
                     f"Ollama request failed: {exc}. Check the server and run "
                     f"'ollama pull {self.model}' if the model is missing."
                 ) from exc
+            check_cancelled()
             if not isinstance(data, dict) or data.get("error"):
                 raise GenerationError(f"Invalid Ollama response: {data}")
             self.metrics.append({k:data[k] for k in ("prompt_eval_count","eval_count","total_duration","load_duration")
@@ -137,6 +139,7 @@ class Ollama:
     def read_stream(response, progress):
         pieces = []
         for line in response.iter_lines(chunk_size=256):
+            check_cancelled()
             if not line:
                 continue
             data = json.loads(line)

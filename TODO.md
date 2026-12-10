@@ -79,3 +79,12 @@ Every supported scenario produces a usable, self-contained LaTeX document from o
 Quality is measured with independently checked answers and compilation, not just model reviews
 or mocked tests. Arbitrary theorem correctness cannot be guaranteed by this software.
 Keep the CLI unchanged while improving internals.
+
+## Ordered workspace roadmap
+
+1. [x] Full terminal workspace: persistent Explorer, mouse/keyboard navigation, conversation, framed input, task status, model selection and platform file opening.
+2. [ ] Document intelligence: bounded relevant retrieval, multiple references, project context.
+3. [ ] Publication quality: layouts, diagrams, bibliography and formatting controls.
+4. [ ] Project intelligence: TEXMATICA.md conventions and reusable project instructions.
+5. [ ] Intelligent generation modes: adaptive effort and explicit overrides.
+6. [ ] Model management: capabilities, throughput, context and reviewer model.

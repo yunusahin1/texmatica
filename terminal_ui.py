@@ -39,6 +39,20 @@ COMMAND_HELP = {
     "/model":"Choose an installed Ollama model", "/exit":"Exit TeXMatica",
 }
 ACTIVE_TASK = ContextVar("texmatica_active_task", default=None)
+UI_SINK = ContextVar("texmatica_ui_sink", default=None)
+CANCEL_EVENT = ContextVar("texmatica_cancel_event", default=None)
+
+def check_cancelled():
+    event=CANCEL_EVENT.get()
+    if event is not None and event.is_set():
+        raise KeyboardInterrupt
+
+def emit_ui(kind, value):
+    sink=UI_SINK.get()
+    if sink is not None:
+        sink(kind,value)
+        return True
+    return False
 
 def version_label():
     try:
@@ -75,6 +89,8 @@ def message(text, style="", *, error=False):
         task.note(value, warning=True)
         if task.enabled:
             return
+    if emit_ui("text",value):
+        return
     if interactive():
         console(error).print(Text(value, style=style))
     else:
@@ -92,7 +108,7 @@ def result(text, *, path=None):
     if task is not None:
         task.artifact(text, path)
     if task is None or not task.enabled:
-        if path is not None and interactive():
+        if path is not None and interactive() and UI_SINK.get() is None:
             console().print(file_link(path, label=str(text), color="green"))
         else:
             message("  " + str(text), "bold green")
@@ -101,6 +117,8 @@ def answer(text):
     task = ACTIVE_TASK.get()
     if task is not None and task.enabled:
         task.response = safe(text)
+    elif emit_ui("text",safe(text)):
+        return
     elif interactive():
         console().print(Markdown(safe(text), hyperlinks=False))
     else:
@@ -124,7 +142,7 @@ def banner(model, root):
                     expand=False))
 
 def show_help():
-    if not interactive():
+    if UI_SINK.get() is not None or not interactive():
         return False
     table = Table(box=None, show_header=False, padding=(0,2), expand=False)
     table.add_column(style="cyan", no_wrap=True)
@@ -310,11 +328,16 @@ class TaskView:
         self.output_chars = 0
         self.spinner = Spinner("dots", style="cyan")
         self.last_refresh = 0.0
+        self.sink = None
 
     def __enter__(self):
         self.started = time.monotonic()
         self.token = ACTIVE_TASK.set(self)
-        if self.enabled:
+        self.sink = UI_SINK.get()
+        if self.sink is not None:
+            self.enabled=True
+            self.refresh()
+        elif self.enabled:
             self.out = self.out or console()
             self.live = Live(get_renderable=self.render, console=self.out, transient=True,
                              refresh_per_second=8, redirect_stdout=False, redirect_stderr=False)
@@ -397,7 +420,12 @@ class TaskView:
         return Group(*rows)
 
     def refresh(self):
-        if self.live:
+        if self.sink is not None:
+            self.sink("task",{"phase":self.phase,"state":self.state,"section":self.section,
+                "section_count":self.section_count,"started":self.started,"model_calls":self.model_calls,
+                "tokens":self.tokens if self.has_tokens else None,"output_chars":self.output_chars,
+                "warnings":len(self.warnings)})
+        elif self.live:
             self.live.refresh()
 
     def summary(self):
@@ -426,6 +454,18 @@ class TaskView:
         if self.artifacts:
             rows.append(Text("  /files to open a file · /view · /diff · /compile" if is_wsl() else
                              "  Click a file · /view · /diff · /compile", style="dim"))
+        if self.sink is not None:
+            self.sink("text",title+" · "+elapsed+"\n"+stats.strip())
+            for artifact in self.artifacts:
+                self.sink("text",artifact)
+            for warning in self.warnings[:5]:
+                self.sink("text",warning[:800])
+            if len(self.warnings)>5:
+                self.sink("text",f"{len(self.warnings)-5} more notices · /last")
+            if self.response is not None:
+                self.sink("text",self.response)
+            self.sink("task",None)
+            return
         self.out.print(Panel(Group(*rows), border_style=style, box=box.ROUNDED,
                              padding=(0,1), expand=False))
         if self.response is not None:
@@ -441,6 +481,8 @@ class TaskView:
                 self.live.stop()
                 self.live = None
                 self.summary()
+            elif self.sink is not None:
+                self.summary()
         finally:
             ACTIVE_TASK.reset(self.token)
         return False
@@ -449,6 +491,8 @@ class TaskView:
         return "\n".join(self.events) or "No activity recorded."
 
 def show_diff(lines):
+    if emit_ui("text","\n".join(lines) if lines else "No differences."):
+        return
     if not interactive():
         print("\n".join(lines) if lines else "No differences.")
         return
@@ -474,6 +518,7 @@ class Activity:
         self.owner = None
 
     def __enter__(self):
+        check_cancelled()
         self.started = time.monotonic()
         self.owner = ACTIVE_TASK.get()
         if self.owner is not None:

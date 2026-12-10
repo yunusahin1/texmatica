@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from locks import exclusive
 from texcheck import publish_pdf
-from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff, TaskView, show_help, show_files, clear_screen, interactive, is_wsl, browse_documents, choose_model
+from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff, TaskView, show_help, show_files, clear_screen, interactive, is_wsl, browse_documents, choose_model, UI_SINK, check_cancelled
 
 MAX_HISTORY = 16
 REFERENCE = re.compile(r"""(?<!\S)@(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s]+?\.tex)(?=\s|$))""", re.IGNORECASE)
@@ -178,19 +178,19 @@ class Workspace:
         self.active=checked_path(active) if active else None
         self.versions=[checked_path(p) for p in versions if Path(p).is_file() and Path(p).suffix.lower()==".tex"]
         self.history=history
-        print("Resumed saved session.")
+        message("Resumed saved session.")
 
     def status(self):
-        print("Model: "+terminal_text(self.ai.model))
-        print("Workspace: "+terminal_text(self.root))
-        print("Active file: "+(terminal_text(self.active) if self.active else "(none)"))
-        print(f"Recent requests: {len(self.history)}")
+        message("Model: "+terminal_text(self.ai.model))
+        message("Workspace: "+terminal_text(self.root))
+        message("Active file: "+(terminal_text(self.active) if self.active else "(none)"))
+        message(f"Recent requests: {len(self.history)}")
 
     def select(self,path):
         self.active=checked_path(path)
         self.versions=[self.active]
         self.save()
-        print("Active: "+terminal_text(self.active))
+        message("Active: "+terminal_text(self.active))
 
     def memory(self):
         # Bound history sent to the model, regardless of session age.
@@ -316,7 +316,7 @@ class Workspace:
             return False
         if command=="/help":
             if not show_help():
-                print(HELP)
+                message(HELP)
         elif command=="/files":
             files=recent_files(self.root)
             if is_wsl() and interactive() and files:
@@ -356,7 +356,7 @@ class Workspace:
                     if publish_pdf(self.active) is None:
                         task.failed=True
         elif command=="/last":
-            print(self.last_task.details() if self.last_task else "No operation recorded yet.")
+            message(self.last_task.details() if self.last_task else "No operation recorded yet.")
         elif command=="/retry":
             if not self.last_request:
                 raise SessionError("No previous request to retry.")
@@ -371,7 +371,7 @@ class Workspace:
             self.active,self.versions,self.history=None,[],[]
             self.last_request,self.last_task=None,None
             self.save()
-            print("New session. Existing documents are unchanged.")
+            message("New session. Existing documents are unchanged.")
         elif command=="/undo":
             if len(self.versions)<2:
                 raise SessionError("No preceding version in this session.")
@@ -379,7 +379,7 @@ class Workspace:
             self.versions.pop()
             self.active=previous
             self.save()
-            print("Selected preceding version: "+terminal_text(previous))
+            message("Selected preceding version: "+terminal_text(previous))
         elif command=="/diff":
             if len(self.versions)<2 or not self.active:
                 raise SessionError("No previous version to compare.")
@@ -405,6 +405,7 @@ class Workspace:
         task=TaskView("Understanding request")
         self.last_task=task
         with task:
+            check_cancelled()
             self.turn(raw)
 
     def run(self, resume=False):
@@ -415,6 +416,11 @@ class Workspace:
                     self.select_model(startup=True)
                 except self.errors as exc:
                     message("Model selection unavailable: "+terminal_text(exc), "yellow", error=True)
+            if interactive() and os.getenv("TEXMATICA_CLASSIC")!="1":
+                from full_workspace import FullWorkspace
+                if resume:
+                    self.resume()
+                return FullWorkspace(self).run()
             banner(self.ai.model, self.root)
             if interactive():
                 generated=recent_files(self.root / "documents")

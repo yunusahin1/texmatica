@@ -271,3 +271,7 @@ flagged in the source and terminal. They are not evidence of a mathematical
 mistake. Valid extracted calculations still undergo exact checking and trigger
 correction if they fail. A malformed optional verification or ledger response
 no longer causes an otherwise structurally valid unit to be discarded.
+
+## Full-screen workspace
+
+Interactive TeXMatica now defaults to a full-screen terminal application with a persistent Explorer, conversation, live task status and a framed multiline prompt. Click TeX to select context; click PDF to open it using the platform viewer, including Windows from WSL. F2 focuses Explorer, F3 input, F4 transcript, F6 opens the selected file, Alt+Enter adds a newline, Ctrl-C requests cancellation at the next safe stopping point, and Ctrl-D or /exit exits when idle. /model shows installed models in the sidebar. Smaller terminals hide the sidebar; /files lists paths and /view PATH still opens them. Set TEXMATICA_CLASSIC=1 to use the earlier scrolling terminal interface. Model operations are serialized; cancellation may need to wait for a response or compilation to finish, and completed files are retained.
