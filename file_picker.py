@@ -10,7 +10,10 @@ import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path, PureWindowsPath
+from document_imports import SUFFIXES, TEXT_SUFFIXES, MAX_TEXT, MAX_BINARY
 
 PICKER_SCRIPT=r"""
 $ErrorActionPreference = 'Stop'
@@ -42,6 +45,87 @@ try {
     $owner.Dispose()
 }
 """
+
+# The read bridge uses Windows' own filesystem access, including virtual
+# drives such as Google Drive for desktop. Only selected file bytes are read.
+READ_SCRIPT=r"""
+$ErrorActionPreference = 'Stop'
+$path = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__PATH_DATA__'))
+$limit = __BYTE_LIMIT__
+$source = [System.IO.File]::OpenRead($path)
+try {
+    if ($source.Length -gt $limit) { throw 'Document exceeds import size limit.' }
+    $output = [Console]::OpenStandardOutput()
+    $buffer = New-Object byte[] 65536
+    $total = 0
+    while (($count = $source.Read($buffer, 0, $buffer.Length)) -gt 0) {
+        $total += $count
+        if ($total -gt $limit) { throw 'Document exceeds import size limit.' }
+        $output.Write($buffer, 0, $count)
+    }
+    $output.Flush()
+} finally {
+    $source.Dispose()
+}
+"""
+
+def powershell_executable(wsl=False):
+    executable=shutil.which("powershell.exe")
+    if not executable and wsl:
+        default=Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
+        if default.is_file():
+            executable=str(default)
+    if not executable:
+        raise ValueError("Windows PowerShell is unavailable. Enable WSL interoperability or use /import PATH.")
+    return executable
+
+def powershell_command(executable,script):
+    encoded=base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    return [executable,"-NoLogo","-NoProfile","-NonInteractive","-STA",
+            "-EncodedCommand",encoded]
+
+def is_windows_path(name):
+    return isinstance(name,str) and bool(re.match(r"^(?:[A-Za-z]:[\\/]|\\\\|//)",name))
+
+@contextmanager
+def local_windows_document(name):
+    """Yield the selected file via a mount or a private, temporary byte copy.
+
+    No admin rights, drive mounts or writes to the original Windows file.
+    The caller must import the temporary copy before leaving this context.
+    """
+    if not is_windows_path(name) or any(c in name for c in "\x00\r\n"):
+        raise ValueError("Invalid Windows document path.")
+    filename=PureWindowsPath(name).name
+    suffix=PureWindowsPath(filename).suffix.lower()
+    if suffix not in SUFFIXES or not filename or any(c in filename for c in "\x00\r\n/\\"):
+        raise ValueError("Choose a supported document file.")
+    try:
+        mapped=windows_to_wsl(name)
+    except ValueError:
+        mapped=None
+    if mapped is not None and mapped.is_file():
+        yield mapped
+        return
+    limit=MAX_TEXT if suffix in TEXT_SUFFIXES else MAX_BINARY
+    encoded_path=base64.b64encode(name.encode("utf-8")).decode("ascii")
+    script=READ_SCRIPT.replace("__PATH_DATA__",encoded_path).replace("__BYTE_LIMIT__",str(limit))
+    try:
+        response=subprocess.run(powershell_command(powershell_executable(wsl=True),script),
+                                capture_output=True,timeout=120,check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Windows could not read the selected file in time. Make it available offline in Google Drive and retry.") from exc
+    except OSError as exc:
+        raise ValueError("Windows file transfer could not start. Check WSL interoperability.") from exc
+    if response.returncode:
+        diagnostic=response.stderr.decode("utf-8",errors="replace").strip()[-500:]
+        raise ValueError("Windows could not read the selected document. Make sure the file is available in Windows and within the import size limit. "+diagnostic)
+    if not response.stdout or len(response.stdout)>limit:
+        raise ValueError("Selected document is empty or exceeds its import size limit.")
+    with tempfile.TemporaryDirectory(prefix="texmatica-windows-import-") as directory:
+        local=Path(directory)/filename
+        local.write_bytes(response.stdout)
+        yield local
 
 def windows_to_wsl(name):
     """Map a user-selected Windows path without executing it.
@@ -116,21 +200,14 @@ def windows_to_wsl(name):
                      "Select a file in this WSL distribution or an accessible Windows drive, "
                      "or use /import PATH.")
 
-def choose_document(*,wsl=False):
+def choose_document(*,wsl=False,raw_windows=False):
     """Return a selected local Path, or None if the user cancels."""
     if not wsl and sys.platform!="win32":
         raise ValueError("Native Windows file selection is unavailable. Use /import PATH (Tab completes paths).")
-    powershell=shutil.which("powershell.exe")
-    if not powershell and wsl:
-        default=Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
-        if default.is_file():
-            powershell=str(default)
-    if not powershell:
-        raise ValueError("Windows PowerShell is unavailable. Enable WSL interoperability or use /import PATH.")
-    encoded=base64.b64encode(PICKER_SCRIPT.encode("utf-16-le")).decode("ascii")
+    powershell=powershell_executable(wsl)
     try:
-        result=subprocess.run([powershell,"-NoLogo","-NoProfile","-NonInteractive","-STA",
-                               "-EncodedCommand",encoded],capture_output=True,timeout=600,check=False)
+        result=subprocess.run(powershell_command(powershell,PICKER_SCRIPT),
+                              capture_output=True,timeout=600,check=False)
     except (OSError,subprocess.TimeoutExpired) as exc:
         raise ValueError("Windows file picker could not finish. Use /import PATH instead.") from exc
     if result.returncode:
@@ -144,4 +221,6 @@ def choose_document(*,wsl=False):
         raise ValueError("Windows file picker returned an unreadable path. Use /import PATH.") from exc
     if not name or any(c in name for c in "\x00\r\n"):
         raise ValueError("Windows file picker returned an invalid path.")
+    if wsl and raw_windows:
+        return name
     return windows_to_wsl(name) if wsl else Path(name)

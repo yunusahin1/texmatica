@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock,patch
-from file_picker import choose_document, windows_to_wsl
+from file_picker import choose_document, windows_to_wsl, local_windows_document
 from workspace import Workspace
 from main import atomic_write
 
@@ -70,6 +70,57 @@ class FilePickerTests(unittest.TestCase):
     def test_other_distro_not_mapped(self,run,which):
         with self.assertRaisesRegex(ValueError,"another WSL distribution"):
             windows_to_wsl(r"\\wsl.localhost\Debian\home\user\homework.pdf")
+
+    @patch("file_picker.windows_to_wsl",side_effect=ValueError("G: not mounted"))
+    @patch("file_picker.powershell_executable",return_value="powershell.exe")
+    @patch("file_picker.subprocess.run",return_value=Mock(returncode=0,stdout=b"Question 8: prove the theorem.",stderr=b""))
+    def test_unmounted_virtual_drive_transfers_exact_bytes(self,run,executable,mapping):
+        name=r"G:\My Drive\Graduate\Gruplar Teorisi\Ödev 8.txt"
+        with local_windows_document(name) as path:
+            self.assertEqual(path.name,"Ödev 8.txt")
+            self.assertEqual(path.read_bytes(),b"Question 8: prove the theorem.")
+            script=base64.b64decode(run.call_args.args[0][-1]).decode("utf-16-le")
+            self.assertIn("[System.IO.File]::OpenRead($path)",script)
+            self.assertIn(base64.b64encode(name.encode("utf-8")).decode("ascii"),script)
+            self.assertNotIn(name,script)
+            self.assertNotIn("shell",run.call_args.kwargs)
+        self.assertFalse(path.exists())
+
+    @patch("file_picker.windows_to_wsl")
+    @patch("file_picker.subprocess.run")
+    def test_mapped_file_needs_no_transfer(self,run,mapping):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"homework.pdf"
+            path.write_bytes(b"PDF")
+            mapping.return_value=path
+            with local_windows_document(r"C:\Homework.pdf") as selected:
+                self.assertEqual(selected,path)
+            run.assert_not_called()
+
+    @patch("file_picker.windows_to_wsl",side_effect=ValueError("not mounted"))
+    @patch("file_picker.powershell_executable",return_value="powershell.exe")
+    @patch("file_picker.subprocess.run",return_value=Mock(returncode=1,stdout=b"partial",stderr=b"Access denied"))
+    def test_failed_transfer_does_not_yield_file(self,run,executable,mapping):
+        with self.assertRaisesRegex(ValueError,"Access denied"):
+            with local_windows_document(r"G:\My Drive\Homework.pdf"):
+                self.fail("Partial file must not be imported")
+
+    @patch("workspace.is_wsl",return_value=True)
+    @patch("workspace.choose_document",return_value=r"G:\My Drive\Homework 8.txt")
+    @patch("file_picker.windows_to_wsl",side_effect=ValueError("not mounted"))
+    @patch("file_picker.powershell_executable",return_value="powershell.exe")
+    @patch("file_picker.subprocess.run",return_value=Mock(returncode=0,stdout=b"Question 8: solve x=2.",stderr=b""))
+    def test_workspace_import_from_google_drive(self,run,executable,mapping,choose,wsl):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory).resolve()
+            ai=Mock(model="test")
+            ws=Workspace(ai,Mock(),Mock(),atomic_write,root)
+            ws.command("/import")
+            choose.assert_called_once_with(wsl=True,raw_windows=True)
+            self.assertEqual(len(ws.attachments),1)
+            self.assertEqual(ws.attachments[0].parent,root/"imports")
+            self.assertEqual(ws.attachments[0].read_bytes(),b"Question 8: solve x=2.")
+            ai.generate.assert_not_called()
 
     @patch("workspace.choose_document")
     def test_picker_attaches_copy_without_model_call(self,choose):

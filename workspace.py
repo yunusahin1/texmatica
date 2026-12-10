@@ -12,7 +12,7 @@ from effort import MODES, DESCRIPTIONS, preference_scope
 from model_management import model_report, stats_report, validate_context, reviewer_name
 from retrieval import retrieve, context_budget, MAX_FILES
 from document_imports import SUFFIXES, checked_document, import_document, is_imported
-from file_picker import choose_document, windows_to_wsl
+from file_picker import choose_document, windows_to_wsl, local_windows_document, is_windows_path
 from project_context import FILENAME, read_project, initialize, enabled_by_default, with_project
 from texcheck import publish_pdf
 from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff, TaskView, show_help, show_files, clear_screen, interactive, is_wsl, browse_documents, choose_model, UI_SINK, check_cancelled
@@ -435,18 +435,26 @@ class Workspace:
                 raise SessionError("Usage: /open PATH")
             self.select(self.input_path(arg))
         elif command in ("/import","/attach"):
+            wsl=is_wsl()
             if not arg and command=="/import":
                 message("Opening Windows file picker. Choose a document or cancel.")
-                path=choose_document(wsl=is_wsl())
+                selection=choose_document(wsl=wsl,raw_windows=wsl)
                 check_cancelled()
-                if path is None:
+                if selection is None:
                     message("Import cancelled. No files changed.")
                     return True
             elif not arg:
                 raise SessionError("Enter a file path: /attach PATH (Tab completes paths).")
             else:
-                path=self.input_path(arg)
-            self.attach(path,copy=command=="/import")
+                selection=arg.strip().strip("\"'")
+            if command=="/import" and wsl and is_windows_path(selection):
+                message("Reading selected document through Windows or WSL.")
+                with local_windows_document(selection) as path:
+                    check_cancelled()
+                    self.attach(path,copy=True)
+            else:
+                path=selection if isinstance(selection,Path) else self.input_path(selection)
+                self.attach(path,copy=command=="/import")
         elif command=="/attachments":
             message("Attached sources:\n"+("\n".join(str(p) for p in self.attachments) or "(none)"))
         elif command=="/detach":
