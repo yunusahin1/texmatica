@@ -10,6 +10,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.text import Text
 from terminal_ui import safe
+from math_display import render_math_markdown
 
 MAX_CHARS=160_000
 MAX_MESSAGES=400
@@ -38,6 +39,9 @@ class Conversation(UIControl):
         self.lines=[]
         self.anchors=[]
         self.dirty=True
+        self.selection_start=None
+        self.selection_end=None
+        self.dragging=False
         self.on_change=on_change or (lambda:None)
 
     def is_focusable(self):
@@ -69,6 +73,7 @@ class Conversation(UIControl):
 
     def clear(self):
         self.messages.clear()
+        self.clear_selection()
         self.lines=[]
         self.anchors=[]
         self.top=0
@@ -90,7 +95,7 @@ class Conversation(UIControl):
         rows=[]
         if label:
             rows.append([(header,label)])
-        renderable=Markdown(message.text,hyperlinks=False) if role=="answer" else Text(message.text,overflow="fold")
+        renderable=Markdown(render_math_markdown(message.text),hyperlinks=False) if role=="answer" else Text(message.text,overflow="fold")
         options=console.options.update(width=width)
         for segments in console.render_lines(renderable,options,pad=False):
             row=[]
@@ -112,6 +117,12 @@ class Conversation(UIControl):
     def _layout(self,width):
         # Keep the logical message anchor even if physical wraps change.
         old_anchor=self.anchors[min(self.top,len(self.anchors)-1)] if self.anchors else None
+        old_selection=[]
+        for point in (self.selection_start,self.selection_end):
+            if point is not None and point[0]<len(self.anchors):
+                old_selection.append((self.anchors[point[0]],point[1]))
+        if width!=self.width:
+            self.clear_selection()
         lines=[]; anchors=[]
         content_width=max(1,width-4)
         for message in self.messages:
@@ -123,6 +134,13 @@ class Conversation(UIControl):
         self.anchors=anchors
         self.width=width
         self.dirty=False
+        if len(old_selection)==2 and self.selection_start is not None:
+            lookup={anchor:i for i,anchor in enumerate(anchors)}
+            if all(anchor in lookup for anchor,_ in old_selection):
+                self.selection_start=(lookup[old_selection[0][0]],old_selection[0][1])
+                self.selection_end=(lookup[old_selection[1][0]],old_selection[1][1])
+            else:
+                self.clear_selection()
         if not self.follow and old_anchor is not None:
             same=[i for i,(ident,_) in enumerate(anchors) if ident==old_anchor[0]]
             self.top=same[min(old_anchor[1],len(same)-1)] if same else 0
@@ -143,7 +161,7 @@ class Conversation(UIControl):
         def line(y):
             index=self.top+y
             row=self.lines[index] if index<total else []
-            fragments=[("","  ")]+row
+            fragments=[("","  ")]+self.highlight_row(index,row)
             if show_bar:
                 cells=sum(get_cwidth(text) for _,text in fragments)
                 fragments.append((""," "*max(0,width-1-cells)))
@@ -175,6 +193,71 @@ class Conversation(UIControl):
         self.unread=0
         self.notify()
 
+    def clear_selection(self):
+        self.selection_start=None
+        self.selection_end=None
+        self.dragging=False
+
+    def row_text(self,index):
+        return "".join(text for _,text in self.lines[index]) if 0<=index<len(self.lines) else ""
+
+    def point(self,x,y):
+        row=max(0,min(self.top+y,len(self.lines)-1))
+        text=self.row_text(row)
+        target=max(0,x-2)
+        cells=0
+        for index,ch in enumerate(text):
+            if cells+get_cwidth(ch)>target:
+                return row,index
+            cells+=get_cwidth(ch)
+        return row,len(text)
+
+    def selected_range(self):
+        if self.selection_start is None or self.selection_end is None or self.selection_start==self.selection_end:
+            return None
+        return tuple(sorted((self.selection_start,self.selection_end)))
+
+    def highlight_row(self,index,row):
+        selection=self.selected_range()
+        if not selection:
+            return row
+        (first,start),(last,end)=selection
+        if not first<=index<=last:
+            return row
+        low=start if index==first else 0
+        high=end if index==last else len(self.row_text(index))
+        result=[]
+        offset=0
+        for style,text in row:
+            left=max(0,min(len(text),low-offset))
+            right=max(left,min(len(text),high-offset))
+            if text[:left]:
+                result.append((style,text[:left]))
+            if text[left:right]:
+                result.append((style+" class:chat.selection",text[left:right]))
+            if text[right:]:
+                result.append((style,text[right:]))
+            offset+=len(text)
+        return result
+
+    def selected_text(self):
+        selection=self.selected_range()
+        if not selection:
+            return ""
+        (first,start),(last,end)=selection
+        return "\n".join(self.row_text(i)[start if i==first else 0:end if i==last else None]
+                         for i in range(first,last+1))
+
+    def all_text(self):
+        labels={"user":"You","answer":"TeXMatica","summary":"Result","warning":"Notice","error":"Error"}
+        return "\n\n".join((labels[m.role]+":\n" if m.role in labels else "")+m.text for m in self.messages)
+
+    def select_all(self):
+        if self.lines:
+            self.selection_start=(0,0)
+            self.selection_end=(len(self.lines)-1,len(self.row_text(len(self.lines)-1)))
+            self.notify()
+
     def mouse_handler(self,event):
         if event.event_type==MouseEventType.SCROLL_UP:
             self.scroll(-3)
@@ -182,8 +265,23 @@ class Conversation(UIControl):
         if event.event_type==MouseEventType.SCROLL_DOWN:
             self.scroll(3)
             return None
+        scrollbar=self.width>=5 and event.position.x>=self.width-1 and self.max_top
+        if event.event_type==MouseEventType.MOUSE_DOWN and not scrollbar and self.lines:
+            self.selection_start=self.point(event.position.x,event.position.y)
+            self.selection_end=self.selection_start
+            self.dragging=True
+            get_app().layout.focus(self)
+            self.notify()
+            return None
+        if event.event_type==MouseEventType.MOUSE_MOVE and self.dragging:
+            self.selection_end=self.point(event.position.x,event.position.y)
+            self.notify()
+            return None
         if event.event_type==MouseEventType.MOUSE_UP:
-            if self.width>=5 and event.position.x>=self.width-2 and self.max_top:
+            if self.dragging:
+                self.selection_end=self.point(event.position.x,event.position.y)
+                self.dragging=False
+            elif scrollbar:
                 self.top=round(max(0,min(event.position.y,self.height-1))/max(1,self.height-1)*self.max_top)
                 self.follow=self.top>=self.max_top
                 if self.follow: self.unread=0

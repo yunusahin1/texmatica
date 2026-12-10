@@ -28,6 +28,7 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import TextArea, Frame
 
 from conversation import Conversation
+from system_clipboard import copy_text
 from terminal_ui import (UI_SINK, CANCEL_EVENT, WorkspaceCompleter, safe, short_path,
                          duration, pdf_state, version_label, check_cancelled)
 
@@ -123,6 +124,7 @@ class FullWorkspace:
                 "chat.user":"bold", "chat.answer":"", "chat.system":"ansibrightblack",
                 "chat.result":"ansigreen", "chat.warning":"ansiyellow", "chat.error":"ansired",
                 "chat.thumb":"ansicyan", "chat.track":"ansibrightblack",
+                "chat.selection":"bg:ansicyan ansiblack",
                 "completion-menu.completion.current":"bg:ansicyan ansiblack"}),
             input=input,output=output)
 
@@ -139,7 +141,26 @@ class FullWorkspace:
             if event.event_type==MouseEventType.MOUSE_UP:
                 chat.latest()
         state="Following latest" if chat.follow else "Reading history"+(f" · {chat.unread} new" if chat.unread else "")
-        return FormattedText([("class:dim"," "+state+" · PgUp/PgDn  "),("class:action","[Latest ↓]",latest)])
+        def copy_all(event):
+            if event.event_type==MouseEventType.MOUSE_UP:
+                self.copy_conversation(all_text=True)
+        return FormattedText([("class:dim"," "+state+"  "),("class:action","[Latest ↓]",latest),
+            ("class:action"," [Copy all]",copy_all),("class:dim"," · Select + Ctrl+C")])
+
+    def copy_conversation(self,all_text=False):
+        text=self.conversation.all_text() if all_text else self.conversation.selected_text()
+        if not text:
+            return False
+        self.app.clipboard.set_text(text)
+        # The internal clipboard always works. Report OS clipboard success only
+        # if an actual supported platform copier returned success.
+        if copy_text(text):
+            self.notice="Copied conversation to system clipboard"
+        else:
+            self.notice="Copied internally; no system clipboard utility available"
+        self.conversation.clear_selection()
+        self.app.invalidate()
+        return True
 
     def refresh_files(self):
         self.rows=explorer_rows(self.ws.root,self.files())
@@ -172,7 +193,7 @@ class FullWorkspace:
 
     def footer(self):
         active=self.ws.active.name if self.ws.active else "New document"
-        return FormattedText([("class:dim"," "+safe(active)+" · F2 files · F3 input · F4 chat · PgUp/PgDn scroll · Ctrl+End latest · Ctrl-C cancel")])
+        return FormattedText([("class:dim"," "+safe(active)+" · F2 files · F3 input · F4 chat · PgUp/PgDn scroll · Ctrl+End latest · F7 copy all")])
 
     def status_text(self):
         if self.busy:
@@ -290,8 +311,19 @@ class FullWorkspace:
         @keys.add("enter",filter=has_focus(self.tree),eager=True)
         def open_selected(event):
             self.activate()
-        @keys.add("c-c")
+        @keys.add("c-a",filter=has_focus(self.chat),eager=True)
+        def select_chat(event):
+            self.conversation.select_all()
+        @keys.add("f7",eager=True)
+        def copy_all_chat(event):
+            self.copy_conversation(all_text=True)
+        @keys.add("c-c",eager=True)
         def cancel(event):
+            if self.copy_conversation():
+                return
+            if not self.busy and self.app.layout.has_focus(self.chat):
+                self.copy_conversation(all_text=True)
+                return
             if self.busy:
                 self.cancel.set()
                 self.notice="Cancelling"
