@@ -428,11 +428,11 @@ a file in place instead. /attachments lists sources; /detach clears context
 without deleting files. Up to four files are attached. The Explorer includes
 imports; selecting an imported file attaches it, F6 opens the original viewer.
 
-Formats: UTF-8 TeX, TXT, Markdown, CSV, DOCX and text-based PDF. PDF extraction
+Formats include UTF-8 TeX, TXT, Markdown, CSV, DOCX, PDF, PNG and JPEG. PDF extraction
 uses pypdf locally, without uploading to a cloud service. PDF limits: 20 MB,
 100 pages, 2 MB extracted text. Text files: 2 MB. DOCX extracts text only.
-Scanned PDFs require OCR first; diagrams and complex equations may be lost
-or flattened. Check important equations against the original PDF. For long
+Diagrams and complex equations may be lost or flattened during text extraction.
+Check important equations against the original PDF. For long
 documents, specify a page or question; complete-source requests that exceed
 the context budget are rejected rather than silently claiming full coverage.
 
@@ -448,12 +448,36 @@ Examples:
 Imported TeX files and non-TeX documents are reference-only. Generated solution
 documents are separate editable TeX/PDF files. Attachments persist in the
 saved session; /new clears them, without deleting the imported files.
-The model receives only relevant extracted text from explicit or attached files.
+Text requests use relevant extracted text from explicit or attached sources.
 
 Windows imports recognize both \\wsl.localhost and \\wsl$ paths in the current distribution, extended-length paths, alternate drive-path spelling, and accessible mounted drives. If conversion still fails, the error includes the selected path and conversion diagnostics. Other distributions and unmounted network shares may not be accessible from WSL.
 
 On WSL, Import also supports Windows-accessible virtual drives (such as Google Drive for desktop G:) that are not mounted in Linux. If direct path mapping fails or the mapped file is unavailable, Windows PowerShell reads only the selected file and transfers its bounded bytes through standard output into a private temporary directory. The original is unchanged; TeXMatica validates and saves the imported copy using its normal import pipeline and removes the temporary file. No drive mount or administrator privileges are required. If Windows cannot read an online-only file, make it available offline and retry. This applies to the Import button and explicit /import Windows paths, not /attach, which needs an accessible local path.
 
+### Images, scans and clipboard
+
+Select an installed local vision model, such as `gemma4:latest`. Use
+`/model info` to check for the `vision` capability. Import a PNG or JPEG
+screenshot, photo or handwritten exercise with `/import`, or reference
+it directly. On Windows and WSL, `/paste-image` imports the current
+Windows clipboard image after you copy a screenshot or picture.
+
+    /import "handwritten homework.jpg"
+    Transcribe question 2 and give me a hint.
+    @worksheet-scan.pdf Solve the equation on page 3.
+    @screenshot.png Create a one-page LaTeX and PDF worked solution.
+
+Scanned PDF pages need Poppler's `pdftoppm` (`sudo apt install poppler-utils`
+on Debian or Ubuntu under WSL). For mixed PDFs, ordinary requests use the
+text layer where available. Ask for a specific scanned page, or request
+complete coverage within the visual and context limits. Requests can include
+up to three images or scanned pages. Standalone images are limited to 8 MB
+and 32 megapixels.
+
+TeXMatica sends each selected image or rendered page to the configured local
+Ollama server to produce a labelled transcription. The transcription can
+misread handwriting, mathematical symbols and diagrams. Compare uncertain
+notation with the original. [Ollama vision documentation](https://docs.ollama.com/capabilities/vision)
 
 ### Recovering interrupted long documents
 

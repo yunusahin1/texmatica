@@ -4,6 +4,45 @@ import platform
 import shutil
 import subprocess
 import sys
+from document_imports import MAX_IMAGE, MAX_IMAGE_PIXELS
+from file_picker import powershell_command, powershell_executable
+
+CLIPBOARD_IMAGE_SCRIPT=r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$image = [System.Windows.Forms.Clipboard]::GetImage()
+if ($null -eq $image) { exit 0 }
+$buffer = New-Object System.IO.MemoryStream
+try {
+    if (([long]$image.Width * $image.Height) -gt __PIXEL_LIMIT__) { throw 'Clipboard image is too large.' }
+    $image.Save($buffer, [System.Drawing.Imaging.ImageFormat]::Png)
+    if ($buffer.Length -gt __BYTE_LIMIT__) { throw 'Clipboard image exceeds the byte limit.' }
+    $buffer.Position = 0
+    $output = [Console]::OpenStandardOutput()
+    $buffer.CopyTo($output)
+    $output.Flush()
+} finally {
+    $buffer.Dispose()
+    $image.Dispose()
+}
+"""
+
+def read_windows_image(*,wsl=False):
+    if not wsl and sys.platform!="win32":
+        raise ValueError("Clipboard image import is available on Windows and WSL. Save the image and use /import PATH.")
+    script=(CLIPBOARD_IMAGE_SCRIPT.replace("__BYTE_LIMIT__",str(MAX_IMAGE))
+            .replace("__PIXEL_LIMIT__",str(MAX_IMAGE_PIXELS)))
+    try:
+        result=subprocess.run(powershell_command(powershell_executable(wsl),script),
+                              capture_output=True,timeout=12,check=False)
+    except (OSError,subprocess.TimeoutExpired) as exc:
+        raise ValueError("Could not read the Windows clipboard. Save the image and use /import PATH.") from exc
+    if result.returncode or len(result.stdout)>MAX_IMAGE:
+        raise ValueError("Could not read a clipboard image within the limits. Save or crop it and use /import PATH.")
+    if not result.stdout:
+        raise ValueError("The Windows clipboard has no image. Copy an image or screenshot first.")
+    return result.stdout
 
 def copy_text(text):
     if not text:

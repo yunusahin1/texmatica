@@ -31,7 +31,7 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.key_binding import KeyBindings
 
 COMMANDS = ("/help", "/files", "/open", "/status", "/compile", "/diff", "/undo",
-            "/resume", "/new", "/last", "/retry", "/clear", "/view", "/model", "/mode", "/project", "/reviewer", "/context", "/stats", "/import", "/attach", "/attachments", "/detach", "/history", "/edit", "/forget", "/exit")
+            "/resume", "/new", "/last", "/retry", "/clear", "/view", "/model", "/mode", "/project", "/reviewer", "/context", "/stats", "/import", "/paste-image", "/attach", "/attachments", "/detach", "/history", "/edit", "/forget", "/exit")
 COMMAND_HELP = {
     "/help":"Commands and keyboard shortcuts", "/files":"Browse LaTeX documents",
     "/open":"Select a document", "/status":"Current workspace",
@@ -40,7 +40,7 @@ COMMAND_HELP = {
     "/last":"Detailed log of the last operation", "/retry":"Repeat the last request",
     "/clear":"Clear screen, keep session", "/view":"Open a PDF or TeX file in the desktop viewer",
     "/model":"Choose an installed Ollama model", "/mode":"Select document generation effort", "/project":"Inspect or initialize project writing defaults", "/reviewer":"Select separate reviewer model", "/context":"Configure context tokens", "/stats":"Inspect model speed and loaded memory", "/import":"Import and attach a local document", "/attach":"Attach a local reference",
-    "/attachments":"List attached sources", "/detach":"Clear attachments",
+    "/attachments":"List attached sources", "/detach":"Clear attachments", "/paste-image":"Import a Windows clipboard image",
     "/history":"List previous requests", "/edit":"Recall request for editing", "/forget":"Remove request from future context", "/exit":"Exit TeXMatica",
 }
 ACTIVE_TASK = ContextVar("texmatica_active_task", default=None)

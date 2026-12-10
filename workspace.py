@@ -6,6 +6,7 @@ import re
 import sys
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from locks import exclusive
 from effort import MODES, DESCRIPTIONS, preference_scope
@@ -13,12 +14,14 @@ from model_management import model_report, stats_report, validate_context, revie
 from retrieval import retrieve, context_budget, MAX_FILES
 from document_imports import SUFFIXES, checked_document, import_document, is_imported
 from file_picker import choose_document, windows_to_wsl, local_windows_document, is_windows_path
+from system_clipboard import read_windows_image
 from project_context import FILENAME, read_project, initialize, enabled_by_default, with_project
 from texcheck import publish_pdf
 from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff, TaskView, show_help, show_files, clear_screen, interactive, is_wsl, browse_documents, choose_model, UI_SINK, check_cancelled
 
 MAX_HISTORY = 16
-REFERENCE = re.compile(r"""(?<!\S)@(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s]+?\.(?:tex|pdf|txt|md|csv|docx))(?=\s|$))""", re.IGNORECASE)
+REFERENCE_SUFFIX = "|".join(re.escape(suffix) for suffix in SUFFIXES)
+REFERENCE = re.compile(rf"""(?<!\S)@(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s]+?(?:{REFERENCE_SUFFIX}))(?=\s|$))""", re.IGNORECASE)
 ROUTE_SCHEMA = {"type":"object","required":["action"],
                 "properties":{"action":{"type":"string","enum":["create","revise","answer"]}}}
 HELP = """Natural-language requests:
@@ -34,6 +37,7 @@ Workspace commands:
   /help             Show this help
   /files            Browse local generated documents and imported sources
   /import [PATH]    Open Windows file picker (WSL/Windows) or import a path
+  /paste-image      Import the current Windows clipboard image
   /attach PATH      Attach a local document without copying
   /attachments     List attached reference sources
   /detach          Clear attachments, without deleting files
@@ -87,7 +91,7 @@ def references(request):
     for match in matches:
         path=next(value for value in match.groups() if value is not None)
         if Path(path).suffix.lower() not in SUFFIXES:
-            raise SessionError("Supported references: .tex, .pdf, .txt, .md, .csv, .docx.")
+            raise SessionError("Supported references: "+", ".join(SUFFIXES)+".")
         paths.append(Path(path).expanduser())
         parts.append(request[previous:match.start()])
         previous=match.end()
@@ -334,9 +338,14 @@ class Workspace:
         stage_count=len(paths)
         from terminal_ui import stage
         stage(f"Retrieving relevant sections · {stage_count} document(s)")
-        context,records=retrieve(paths,request,context_budget(self.ai,project_request if project_request is not None else request),self.root)
+        context,records=retrieve(paths,request,context_budget(self.ai,project_request if project_request is not None else request),
+                                 self.root,vision=self.ai.transcribe_image)
         for record in records:
-            locator=f"page {record['page']}" if record.get("page") else f"lines {record['lines'][0]}–{record['lines'][1]}"
+            locator=f"page {record['page']}" if record.get("page") else ""
+            if record.get("source_kind"):
+                locator=(locator+" · " if locator else "")+record["source_kind"]
+            elif not locator:
+                locator=f"lines {record['lines'][0]}–{record['lines'][1]}"
             stage(f"Reference · {record['file']} · {locator}")
         return context
 
@@ -474,6 +483,17 @@ class Workspace:
             if not arg:
                 raise SessionError("Usage: /open PATH")
             self.select(self.input_path(arg))
+        elif command=="/paste-image":
+            if arg:
+                raise SessionError("Usage: /paste-image")
+            if len(self.attachments)>=MAX_FILES:
+                raise SessionError("At most four attachments. Use /detach to clear them.")
+            data=read_windows_image(wsl=is_wsl())
+            check_cancelled()
+            with tempfile.TemporaryDirectory(prefix="texmatica-clipboard-") as directory:
+                path=Path(directory)/"clipboard.png"
+                path.write_bytes(data)
+                self.attach(path,copy=True)
         elif command in ("/import","/attach"):
             wsl=is_wsl()
             if not arg and command=="/import":

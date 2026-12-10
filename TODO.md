@@ -124,8 +124,13 @@ Keep the CLI unchanged while improving internals.
 
 ## Ordered future roadmap
 
-1. [ ] Multimodal document intelligence for scans, mathematical images,
-   screenshots, handwriting and clipboard images using local vision models.
+1. [x] Local vision for PNG/JPEG screenshots and handwritten exercises,
+   scanned PDF pages, and Windows clipboard images. The selected local Ollama
+   model transcribes visual sources and retrieval identifies those excerpts.
+   Live WSL2 tests covered PNG-to-LaTeX/PDF and solving a selected scanned page.
+   A handwritten-style JPEG test preserved the arithmetic and read a
+   lowercase variable as uppercase. Broader handwriting benchmarks,
+   source-grounded homework coverage, and a native clipboard round trip remain open.
 2. [ ] Safe SymPy integration and broader exact symbolic verification.
 3. [ ] Mathematical planning, tool execution, verification and bounded correction.
 4. [ ] Local mathematical knowledge base with semantic retrieval and source citations.

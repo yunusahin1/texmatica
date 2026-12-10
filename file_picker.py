@@ -13,7 +13,7 @@ import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
-from document_imports import SUFFIXES, TEXT_SUFFIXES, MAX_TEXT, MAX_BINARY
+from document_imports import SUFFIXES, document_limit
 
 PICKER_SCRIPT=r"""
 $ErrorActionPreference = 'Stop'
@@ -22,7 +22,7 @@ $dialog = New-Object System.Windows.Forms.OpenFileDialog
 $owner = New-Object System.Windows.Forms.Form
 try {
     $dialog.Title = 'Import document into TeXMatica'
-    $dialog.Filter = 'Supported documents (*.pdf;*.tex;*.txt;*.md;*.csv;*.docx)|*.pdf;*.tex;*.txt;*.md;*.csv;*.docx|PDF (*.pdf)|*.pdf|LaTeX (*.tex)|*.tex|Text (*.txt;*.md;*.csv)|*.txt;*.md;*.csv|Word (*.docx)|*.docx'
+    $dialog.Filter = 'Supported files|*.pdf;*.tex;*.txt;*.md;*.csv;*.docx;*.png;*.jpg;*.jpeg|PDF (*.pdf)|*.pdf|LaTeX (*.tex)|*.tex|Text (*.txt;*.md;*.csv)|*.txt;*.md;*.csv|Word (*.docx)|*.docx|Images (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg'
     $dialog.Multiselect = $false
     $dialog.CheckFileExists = $true
     $dialog.CheckPathExists = $true
@@ -107,7 +107,7 @@ def local_windows_document(name):
     if mapped is not None and mapped.is_file():
         yield mapped
         return
-    limit=MAX_TEXT if suffix in TEXT_SUFFIXES else MAX_BINARY
+    limit=document_limit(suffix)
     encoded_path=base64.b64encode(name.encode("utf-8")).decode("ascii")
     script=READ_SCRIPT.replace("__PATH_DATA__",encoded_path).replace("__BYTE_LIMIT__",str(limit))
     try:
