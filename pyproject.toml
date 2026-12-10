@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tutorial-cli"
 version = "0.1.0"
-description = "A CLI to generate long-form tutorials using AI."
+description = "Generate mathematical LaTeX documents and tutorials using local AI."
 authors = [{name = "Your Name", email = "you@example.com"}]
 requires-python = ">=3.9"
 dependencies = [
@@ -21,3 +21,6 @@ dev = [
 
 [project.scripts]
 tutorial = "main:app"
+
+[tool.setuptools]
+py-modules = ["main", "mathdocs"]
