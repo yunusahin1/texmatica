@@ -40,7 +40,11 @@ You can also run python main.py instead of tutorial.
 The program decides the document type, language, level and structure automatically.
 It automatically plans chapters and subsections, drafts and reviews each unit,
 checks basic LaTeX structure and saves one standalone .tex file in documents/.
-The review uses Gemma 4, not a formal proof checker or a LaTeX compiler.
+Gemma 4 extracts supported polynomial calculations for exact independent checks
+of identities, derivatives, antiderivatives, definite integrals, values and
+candidate roots. A failed check triggers correction and rechecking. Extraction
+may miss or mistranscribe claims; a root check does not prove completeness.
+The review is not a formal proof checker or a LaTeX compiler.
 Review the mathematics and TeX before use. Compile only trusted TeX in an
 appropriate environment.
 

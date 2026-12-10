@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import requests
+from symbolic import CHECK_SCHEMA, EXTRACTION_PROMPT, CheckError, check_claims
 import argparse
 import sys
 from datetime import datetime
@@ -271,6 +272,18 @@ def section_prompt(request, plan, index, memory):
         + GUIDANCE[plan["kind"]] + "\n" + BODY_RULES
     )
 
+def verified_claims(ai, body):
+    """Use Gemma for extraction, but exact arithmetic for the verification."""
+    error = ""
+    for _ in range(2):
+        raw = ai.generate(EXTRACTION_PROMPT + body + error, CHECK_SCHEMA)
+        try:
+            return check_claims(body, json.loads(raw))
+        except (ValueError, CheckError) as exc:
+            error = "\nCorrect malformed extraction: " + str(exc)
+    raise GenerationError("Could not extract valid symbolic checks." + error)
+
+
 def reviewed_unit(ai, prompt, prefix, known_labels):
     """Draft, critique and revise; bounded repair attempts for structural errors."""
     draft = ai.generate(prompt)
@@ -285,12 +298,16 @@ def reviewed_unit(ai, prompt, prefix, known_labels):
     for attempt in range(3):
         try:
             body = clean_body(candidate)
-            return body, lint_body(body, prefix, known_labels)
+            labels = lint_body(body, prefix, known_labels)
+            failures = verified_claims(ai, body)
+            if failures:
+                raise GenerationError("Exact polynomial checks failed: " + "; ".join(failures))
+            return body, labels
         except GenerationError as exc:
             if attempt == 2:
                 raise GenerationError(f"Could not repair unit {prefix}: {exc}") from exc
             candidate = ai.generate(
-                prompt + "\nRepair this LaTeX body. Structural error: " + str(exc)
+                prompt + "\nCorrect this LaTeX body. Validation error: " + str(exc)
                 + "\nReturn the complete corrected body.\n" + candidate
             )
 
@@ -362,7 +379,7 @@ def atomic_write(path, text):
         temp.unlink(missing_ok=True)
 
 
-CHECKPOINT_VERSION = 3
+CHECKPOINT_VERSION = 4
 
 def checkpoint_path(ai, request, directory):
     identity = json.dumps({

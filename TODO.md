@@ -22,7 +22,8 @@
 
 ## P1 — Mathematical rigor
 
-- [ ] Add independent symbolic checks for supported polynomial identities, derivatives, integrals and equations using a safe restricted input representation (no eval or unrestricted parsing).
+- [x] Add independent exact rational polynomial checks for identities, derivatives, antiderivatives, definite integrals, evaluations and candidate roots; structured extraction, no eval, repair and recheck on failure.
+- [ ] Measure extraction coverage and fidelity against known answers; extend to rational functions, systems, matrices and other supported expressions.
 - [ ] Introduce structured definitions/theorems/assumptions ledger and global consistency audit across the complete document.
 - [ ] Detect missing homework questions and unresolved proof obligations; explicitly mark unverifiable results.
 - [ ] Improve reference integrity; do not fabricate bibliographic entries.

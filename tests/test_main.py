@@ -25,7 +25,7 @@ def fake_ai(responses):
 
 class MathDocumentTests(unittest.TestCase):
     def test_hierarchical_document_and_context(self):
-        ai = fake_ai([json.dumps(PLAN)] + [v for body in BODIES for v in (body, body)])
+        ai = fake_ai([json.dumps(PLAN)] + [v for body in BODIES for v in (body, body, '{"claims": []}')])
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "documents"
             path = main.generate_document(ai, "Write a book", directory)
@@ -38,13 +38,13 @@ class MathDocumentTests(unittest.TestCase):
             self.assertIn(r"\section{Examples}", source)
             self.assertIn(r"\title{Linear algebra \& proofs}", source)
             self.assertEqual(source.count(r"\end{document}"), 1)
-            self.assertEqual(ai.generate.call_count, 7)
-            self.assertIn("V is a vector space.", ai.generate.call_args_list[3].args[0])
-            self.assertIn("s1:space", ai.generate.call_args_list[3].args[0])
+            self.assertEqual(ai.generate.call_count, 10)
+            self.assertIn("V is a vector space.", ai.generate.call_args_list[4].args[0])
+            self.assertIn("s1:space", ai.generate.call_args_list[4].args[0])
             self.assertIn("Independently review", ai.generate.call_args_list[2].args[0])
 
     def test_automatic_resume(self):
-        ai = fake_ai([json.dumps(PLAN), BODIES[0], BODIES[0], main.GenerationError("offline")])
+        ai = fake_ai([json.dumps(PLAN), BODIES[0], BODIES[0], '{"claims": []}', main.GenerationError("offline")])
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "documents"
             with self.assertRaises(main.GenerationError):
@@ -53,15 +53,15 @@ class MathDocumentTests(unittest.TestCase):
             ai.generate.reset_mock(side_effect=True)
             ai.generate.side_effect = [v for body in BODIES[1:] for v in (body, body)]
             path = main.generate_document(ai, "Write a book", directory)
-            self.assertEqual(ai.generate.call_count, 4)
+            self.assertEqual(ai.generate.call_count, 6)
             self.assertIn(BODIES[0], path.read_text(encoding="utf-8"))
 
     def test_review_repair(self):
-        ai = fake_ai(["draft", r"\begin{proof} unclosed", r"\begin{proof} fixed \end{proof}"])
+        ai = fake_ai(["draft", r"\begin{proof} unclosed", r"\begin{proof} fixed \end{proof}", '{"claims": []}'])
         body, labels = main.reviewed_unit(ai, "prompt", "s1:", [])
         self.assertIn("fixed", body)
         self.assertEqual(labels, [])
-        self.assertIn("Unclosed environment", ai.generate.call_args.args[0])
+        self.assertIn("Unclosed environment", ai.generate.call_args_list[-2].args[0])
 
     def test_bad_plan(self):
         with self.assertRaises(main.GenerationError):
