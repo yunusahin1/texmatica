@@ -360,3 +360,27 @@ limited to 2400 UTF-8 bytes to protect the local model's context budget.
 Keep credentials and private data out of writing preferences; the text is
 sent to the configured Ollama server. No global configuration, extra
 dependency or database is required.
+
+
+## Generation modes
+
+Auto (default) chooses effort from the current request and validated
+document plan without another model call. Brief low-complexity definitions
+or summaries can use Fast; a short page target alone does not imply Fast.
+Difficult proof requests use Deep, and books/long documents use Long.
+Other documents and most revisions use Standard.
+
+- Fast: writing pass, structural validation, exact-check extraction and
+  deterministic arithmetic, with bounded repair and isolated compilation.
+- Standard: Fast's checks plus a separate model review.
+- Deep: Standard plus a second proof-focused review of the latest candidate.
+- Long: Standard's review per focused unit, smaller recent-context excerpts,
+  relevant mathematical ledger, consistency auditing and checkpoints.
+
+Use /mode to inspect the modes, /mode deep (or auto, fast, standard, long)
+to set the session preference, or launch with --mode deep. The header shows
+the configured preference and the operation log shows the actual selected mode.
+Conversation-only answers still use a single answer call. Checkpoint identities
+include the effort policy and preference; older checkpoints are not reused
+across this policy upgrade. No mode formally verifies general proofs or
+guarantees accuracy, and real speed depends on the local model and hardware.

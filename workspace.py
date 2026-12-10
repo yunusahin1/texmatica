@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from locks import exclusive
+from effort import MODES, DESCRIPTIONS, preference_scope
 from retrieval import retrieve, context_budget, MAX_FILES
 from project_context import FILENAME, read_project, initialize, enabled_by_default, with_project
 from texcheck import publish_pdf
@@ -32,6 +33,7 @@ Workspace commands:
   /open PATH        Set the active .tex file without modifying it
   /view [PATH]      Open a generated PDF or TeX file in your desktop viewer
   /model [NAME]     Choose or switch to an installed Ollama model
+  /mode [NAME]      Auto, fast, standard, deep or long document generation
   /project         Inspect local writing preferences
   /project init    Create TEXMATICA.md without overwriting existing rules
   /project off/on  Disable or enable project defaults for this session
@@ -173,6 +175,7 @@ class Workspace:
         self.last_task=None
         self.last_request=None
         self.model_explicit=False
+        self.mode="auto"
         self.project_enabled=enabled_by_default()
 
     def save(self):
@@ -205,6 +208,7 @@ class Workspace:
 
     def status(self):
         message("Model: "+terminal_text(self.ai.model))
+        message("Generation mode: "+self.mode)
         message("Workspace: "+terminal_text(self.root))
         message("Active file: "+(terminal_text(self.active) if self.active else "(none)"))
         message(f"Recent requests: {len(self.history)}")
@@ -265,6 +269,10 @@ class Workspace:
             f"Recent history: {self.memory()}\nUser request: {enriched}"+excerpt, phase="Preparing answer")
 
     def turn(self,raw):
+        with preference_scope(self.mode):
+            return self._turn(raw)
+
+    def _turn(self,raw):
         refs,request=references(raw)
         explicit=list(dict.fromkeys(checked_path(p if p.is_absolute() else self.root/p) for p in refs))
         source=explicit[0] if explicit else self.active
@@ -377,6 +385,14 @@ class Workspace:
             open_document(path)
         elif command=="/model":
             self.select_model(arg)
+        elif command=="/mode":
+            if not arg:
+                message("Generation mode: "+self.mode+"\n"+"\n".join(f"  {name}: {DESCRIPTIONS[name]}" for name in MODES))
+            elif arg.lower() in MODES:
+                self.mode=arg.lower()
+                message("Generation mode: "+self.mode+" · "+DESCRIPTIONS[self.mode])
+            else:
+                raise SessionError("Usage: /mode [auto|fast|standard|deep|long]")
         elif command=="/project":
             if arg=="init":
                 path=initialize(self.root)

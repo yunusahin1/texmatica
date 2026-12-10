@@ -86,5 +86,5 @@ Keep the CLI unchanged while improving internals.
 2. [x] Document intelligence: bounded section retrieval, exact source line ranges, multiple references, read-only comparison context and targeted revision previews. Live retrieval quality evaluation and arbitrary external assets remain open.
 3. [x] Publication quality: classic/lecture/compact presets, short-document numbering, self-contained TikZ/PGFPlots, standalone bibliography diagnostics and overflow notices.
 4. [x] Project intelligence: bounded workspace-local TEXMATICA.md conventions, explicit request precedence, style defaults, per-request snapshots, checkpoint identity and session/CLI opt-out.
-5. [ ] Intelligent generation modes: adaptive effort and explicit overrides.
+5. [x] Intelligent generation modes: deterministic auto effort, fast/standard/deep/long review policies, session and CLI overrides, bounded long-form context and mode-bound checkpoints. Live performance benchmarking remains open.
 6. [ ] Model management: capabilities, throughput, context and reviewer model.

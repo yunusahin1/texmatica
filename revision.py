@@ -3,6 +3,7 @@ import json
 from locks import exclusive
 from terminal_ui import stage
 from retrieval import user_request, terms
+from effort import POLICY_VERSION, PREFERENCE, ACTIVE, resolve_mode, active_scope
 import hashlib
 import re
 from datetime import datetime
@@ -190,6 +191,7 @@ REVISION_CACHE_VERSION = 3
 def revision_checkpoint(ai, source_path, source, request, in_place):
     identity = {
         "version": REVISION_CACHE_VERSION,
+        "effort_policy": POLICY_VERSION, "effort_preference": PREFERENCE.get(), "effort": ACTIVE.get(),
         "path": str(source_path.resolve()),
         "source_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
         "request": request.strip(),
@@ -232,7 +234,8 @@ def clear_old_audit(prefix):
     return prefix
 
 def revise_document(ai, source_path, request, review, write, in_place=False, *, audit=None, validate=None, compiler=None, publish=None):
-    with exclusive(Path(source_path).resolve()):
+    with exclusive(Path(source_path).resolve()), active_scope(resolve_mode(request,revision=True)):
+        stage("Generation mode · "+ACTIVE.get().capitalize())
         return _revise_document(ai, source_path, request, review, write, in_place,
                                 audit=audit, validate=validate, compiler=compiler, publish=publish)
 

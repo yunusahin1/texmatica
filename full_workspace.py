@@ -174,7 +174,7 @@ class FullWorkspace:
 
     def header(self):
         return FormattedText([("class:header"," TeXMatica "+version_label()),
-            ("class:dim","  ·  "+safe(self.ws.ai.model)+"  ·  "+safe(self.ws.root.name))])
+            ("class:dim","  ·  "+safe(self.ws.ai.model)+"  ·  "+safe(self.ws.mode)+"  ·  "+safe(self.ws.root.name))])
 
     def action(self,label,command):
         def clicked(event):
@@ -184,7 +184,7 @@ class FullWorkspace:
         return ("class:action"," ["+label+"] ",clicked)
 
     def actions(self):
-        return FormattedText([self.action("Files","/files"),self.action("Model","/model"),
+        return FormattedText([self.action("Files","/files"),self.action("Model","/model"),self.action("Mode","/mode"),
             self.action("View PDF","/view"),self.action("Compile","/compile"),self.action("Project","/project"),
             self.action("Help","/help")])
 

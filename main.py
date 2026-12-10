@@ -11,6 +11,7 @@ from locks import exclusive, LockError
 from workspace import Workspace, load_model_preference, references, checked_path
 from retrieval import user_request, retrieve, context_budget
 from project_context import read_project, with_project, enabled_by_default
+from effort import MODES, POLICY_VERSION, PREFERENCE, ACTIVE, resolve_mode, preference_scope, active_scope, guidance
 from publication import STYLES, choose_style, style_preamble, diagram_preamble, bibliography_preamble, external_diagram_command
 from terminal_ui import Activity, stage, message, result, check_cancelled
 from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
@@ -245,6 +246,8 @@ def validate_plan(plan, limit=40):
         raise GenerationError("Invalid document language code.")
     if "target_pages" in plan and (type(plan["target_pages"]) is not int or not 1 <= plan["target_pages"] <= 9999):
         raise GenerationError("Invalid page target.")
+    if "effort" in plan and plan["effort"] not in MODES[1:]:
+        raise GenerationError("Invalid generation effort.")
     if "publication_style" in plan and plan["publication_style"] not in STYLES:
         raise GenerationError("Invalid publication style.")
     sections = plan.get("sections")
@@ -276,6 +279,10 @@ def create_plan(ai, request, limit=40):
         "No repetition. Keep scopes and notation concise. "
         + json.dumps(GUIDANCE, ensure_ascii=False)
     )
+    initial_mode=resolve_mode(request,{"target_pages":pages or 0})
+    prompt+="\nGeneration approach: "+guidance(initial_mode)
+    if initial_mode=="long":
+        prompt+=" Plan narrowly scoped units in prerequisite order; separate substantial proofs from broad surveys. Avoid redundant sections."
     if pages:
         prompt += f"\nThe entire document has an explicit target of {pages} pages, including title and formulas. "
         if short:
@@ -286,6 +293,7 @@ def create_plan(ai, request, limit=40):
         try:
             plan=compact_plan(validate_plan(json.loads(raw), limit), pages)
             plan["publication_style"]=choose_style(request,plan)
+            plan["effort"]=resolve_mode(request,plan)
             return plan
         except (ValueError, GenerationError) as exc:
             error = "\nCorrect the invalid plan: " + str(exc)
@@ -437,6 +445,7 @@ def section_prompt(request, plan, index, memory):
         f"Use unique label prefix s{index + 1}: for any new labels.\n"
         + GUIDANCE[plan["kind"]] + "\n" + BODY_RULES + length_instruction(plan)
         + "\nPublication style: "+plan.get("publication_style",choose_style("",plan))
+        + "\nGeneration approach: "+guidance(plan.get("effort",ACTIVE.get()))
         + ("\nIf supplied references are needed, put the single bibliography here, at the end of the final unit."
            if index==len(units(plan))-1 else "\nDo not emit a bibliography in this unit; the final unit is reserved for supplied reference entries.")
     )
@@ -472,22 +481,35 @@ def verification_note(body, warning):
 
 def reviewed_unit(ai, prompt, prefix, known_labels):
     """Draft, critique and revise; bounded repair attempts for structural errors."""
-    draft = ai.generate(prompt, phase="Writing mathematics")
-    review = (
-        prompt + "\nIndependently review the draft below. Check assumptions, definitions, "
-        "algebra, signs, domains, boundary cases, proof gaps, counterexamples, notation "
-        "and LaTeX syntax. Correct errors rather than endorsing them. If a claim cannot "
-        "be justified, say so in the document. Preserve the requested scope and rigor. "
-        "Return the complete corrected LaTeX body, not review notes.\nDRAFT:\n" + draft
-    )
-    candidate = ai.generate(review, phase="Reviewing proofs and calculations")
+    mode=ACTIVE.get()
+    draft = ai.generate(prompt+("\n"+guidance(mode) if mode=="fast" else ""), phase="Writing mathematics")
+    candidate=draft
+    if mode!="fast":
+        review = (
+            prompt + "\nIndependently review the draft below. Check assumptions, definitions, "
+            "algebra, signs, domains, boundary cases, proof gaps, counterexamples, notation "
+            "and LaTeX syntax. Correct errors rather than endorsing them. If a claim cannot "
+            "be justified, say so in the document. Preserve the requested scope and rigor. "
+            "Return the complete corrected LaTeX body, not review notes.\nDRAFT:\n" + draft
+        )
+        candidate = ai.generate(review, phase="Reviewing proofs and calculations")
+    if mode=="deep":
+        # A second review sees only the latest candidate, not an ever-growing
+        # chain of drafts. It is still model-assisted, not formal verification.
+        candidate=ai.generate(
+            prompt+"\nConduct a second, proof-focused review of the latest candidate. "
+            "Check theorem hypotheses, quantifiers, domain restrictions, logical implications, "
+            "counterexamples and unsupported inferences. Correct warranted issues, preserve "
+            "valid mathematics and all required labels, and explicitly acknowledge unresolved "
+            "claims. Return the complete corrected raw LaTeX body.\nCANDIDATE:\n"+candidate,
+            phase="Checking proof obligations")
     for attempt in range(3):
         try:
             body = clean_body(candidate)
             labels = lint_body(body, prefix, known_labels)
             failures, warning = verified_claims(ai, body)
             if failures:
-                raise GenerationError("Exact polynomial checks failed: " + "; ".join(failures))
+                raise GenerationError("Exact mathematical checks failed: " + "; ".join(failures))
             return verification_note(body, warning), labels
         except OutputTruncated:
             raise
@@ -532,7 +554,8 @@ def adaptive_unit(ai, prompt, prefix, known_labels, depth=0):
 
 def context_memory(bodies, labels):
     # Include a bounded excerpt of recent reviewed content plus actual label names.
-    recent = "\n\n".join(body[-1600:] for body in bodies[-3:])
+    count,chars=(2,1000) if ACTIVE.get()=="long" else (3,1600)
+    recent = "\n\n".join(body[-chars:] for body in bodies[-count:])
     return "Known labels: " + ", ".join(labels[-150:]) + "\nRecent reviewed excerpts:\n" + recent
 
 def collect_ledger(ai, body, unit):
@@ -852,6 +875,7 @@ CHECKPOINT_VERSION = 5
 def checkpoint_path(ai, request, directory):
     identity = json.dumps({
         "version": CHECKPOINT_VERSION, "request": request, "model": ai.model,
+        "effort_policy": POLICY_VERSION, "effort_preference": PREFERENCE.get(),
         **({"page_policy": 1} if requested_pages(request) else {}),
         "host": ai.url, "context": ai.context, "tokens": ai.tokens,
         "output": str(directory.resolve()),
@@ -861,7 +885,7 @@ def checkpoint_path(ai, request, directory):
 
 def generate_document(ai, request, directory=Path("documents")):
     """One prompt; prevent concurrent edits of the same checkpoint."""
-    with exclusive(checkpoint_path(ai, request.strip(), directory)):
+    with exclusive(checkpoint_path(ai, request.strip(), directory)), active_scope(resolve_mode(request)):
         return _generate_document(ai, request, directory)
 
 def _generate_document(ai, request, directory):
@@ -894,6 +918,12 @@ def _generate_document(ai, request, directory):
         plan = create_plan(ai, request)
         saved_ledger = []
         atomic_write(checkpoint, json.dumps({"plan": plan, "bodies": [], "ledger": []}, ensure_ascii=False))
+    # The validated plan determines auto effort; the checkpoint stores the
+    # choice so interruption never mixes incompatible review strategies.
+    mode=plan.get("effort",resolve_mode(request,plan))
+    plan["effort"]=mode
+    ACTIVE.set(mode)
+    stage("Generation mode · "+mode.capitalize())
     leaves = units(plan)
     for index in range(len(bodies), len(leaves)):
         leaf = leaves[index][2]
@@ -948,6 +978,7 @@ def main(argv=None):
     parser.add_argument("request", nargs="*", help="Mathematical request (or enter it interactively).")
     parser.add_argument("-f", "--file", type=Path, help="Existing .tex file to revise.")
     parser.add_argument("--in-place", action="store_true", help="Replace the referenced file instead of making a revised copy.")
+    parser.add_argument("--mode", choices=MODES, default="auto", help="Document generation effort (default: auto).")
     parser.add_argument("--no-project", action="store_true", help="Ignore local TEXMATICA.md preferences for this invocation.")
     parser.add_argument("--model", help="Use a specific installed Ollama model for this invocation.")
     parser.add_argument("--continue", dest="resume_session", action="store_true", help="Resume the last interactive workspace session.")
@@ -967,6 +998,7 @@ def main(argv=None):
             workspace = Workspace(ai, generate_document, edit, atomic_write,
                                   errors=(GenerationError, LockError))
             workspace.model_explicit = bool(explicit_model)
+            workspace.mode = args.mode
             workspace.project_enabled = enabled_by_default() and not args.no_project
             return workspace.run(resume=args.resume_session)
         if args.request:
@@ -998,13 +1030,14 @@ def main(argv=None):
         request=enriched
         if args.in_place and source is None:
             raise GenerationError("--in-place requires a file reference.")
-        if source is not None:
-            path = revise_document(ai, source, request, reviewed_unit, atomic_write, args.in_place,
-                                   audit=audit_revision, validate=validate_revision_checkpoint, compiler=compile_revision, publish=publish_pdf)
-            result(f"Revised: {path}", path=path)
-        else:
-            path = generate_document(ai, request)
-            result(f"Created: {path}", path=path)
+        with preference_scope(args.mode):
+            if source is not None:
+                path = revise_document(ai, source, request, reviewed_unit, atomic_write, args.in_place,
+                                       audit=audit_revision, validate=validate_revision_checkpoint, compiler=compile_revision, publish=publish_pdf)
+                result(f"Revised: {path}", path=path)
+            else:
+                path = generate_document(ai, request)
+                result(f"Created: {path}", path=path)
         return 0
     except (GenerationError, LockError, OSError, ValueError, EOFError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
