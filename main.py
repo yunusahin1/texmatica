@@ -1,4 +1,5 @@
 import typer
+from mathdocs import create as create_document, compile_document
 from rich.console import Console
 import requests
 import json
@@ -28,12 +29,14 @@ def call_ai(prompt: str, is_json: bool = False):
     """
     try:
         response = requests.post(
-            "http://localhost:11434/api/generate",
+            os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/") + "/api/generate",
             json={
-                "model": "qwen3-coder:latest",
+                "model": os.getenv("TUTORIAL_MODEL", "gemma4:latest"),
                 "prompt": structured_prompt,
                 "stream": False,
+                **({"format": "json"} if is_json else {}),
             },
+            timeout=(10, 900),
         )
         response.raise_for_status()
         raw_response = response.json().get("response", "")
@@ -211,7 +214,7 @@ def generate_code_tutorial(topic: str, output_dir: str):
     for i, item in enumerate(plan):
         filename = item.get("filename")
         description = item.get("description")
-        if not filename or not description:
+        if not isinstance(filename, str) or not description or filename in ('.', '..') or '/' in filename or chr(92) in filename:
             continue
 
         console.print(f"[bold blue]Generating code for file {i+1}/{len(plan)}: '{filename}'...[/bold blue]")
@@ -258,7 +261,7 @@ def version():
     console.print("[bold green]Tutorial CLI version 0.1.0[/bold green]")
 
 @app.command()
-def create(
+def legacy(
     topic: str = typer.Option(..., "--topic", "-t", help="What you want to learn. Can be a topic or a detailed request (e.g., 'I want to learn machine learning theory mathematically')."),
 ):
     """
@@ -269,7 +272,7 @@ def create(
     - For other topics, it creates a directory with numbered markdown files (1.md, 1.1.md, 1.2.md, etc.).
     """
     topic_type = get_topic_type(topic)
-    output_dir = topic.lower().replace(" ", "_").replace(".", "")[:30] + "_tutorial"
+    output_dir = (re.sub(r"[^a-z0-9_-]+", "_", topic.lower()).strip("_")[:30] or "topic") + "_tutorial"
     
     if topic_type == 'text':
         generate_text_tutorial(topic, output_dir)
@@ -277,6 +280,9 @@ def create(
         generate_code_tutorial(topic, output_dir)
 
     console.print(f"\n[bold green]Tutorial generation complete! Your tutorial is available at: '{output_dir}'[/bold green]")
+
+app.command("create")(create_document)
+app.command("compile")(compile_document)
 
 if __name__ == "__main__":
     app()
