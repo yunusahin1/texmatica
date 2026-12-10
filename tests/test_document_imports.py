@@ -37,6 +37,40 @@ class ImportsTests(unittest.TestCase):
             self.assertTrue(all(r["page"]==2 for r in records))
             self.assertNotIn("Question 1",text)
             self.assertIn("Question 2",text)
+    def test_pdf_import_and_followup_with_stale_attachment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            old=root/"old.pdf"
+            pdf_fixture(old)
+            source=root/"Ödev 1.PDF"
+            pdf_fixture(source)
+            ai=Mock(model="test",context=16384)
+            ai.generate.side_effect=['{"action":"answer"}',"5"]
+            ws=Workspace(ai,Mock(),Mock(),main.atomic_write,root)
+            ws.command('/attach "old.pdf"')
+            old.unlink()
+            with self.assertRaisesRegex(ValueError,"old.pdf"):
+                ws.turn("Explain page 1")
+            ai.generate.assert_not_called()
+            ws.command('/import "Ödev 1.PDF"')
+            self.assertEqual(len(ws.attachments),1)
+            copied=ws.attachments[0]
+            self.assertEqual(copied.parent,root/"imports")
+            self.assertEqual(copied.suffix,".pdf")
+            self.assertEqual(copied.read_bytes(),source.read_bytes())
+            ai.generate.assert_not_called()
+            ws.turn("Explain page 1")
+            self.assertIn("Question 1: Add 2 and 3.",ai.generate.call_args.args[0])
+    def test_failed_import_preserves_existing_attachments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            old=root/"old.txt"
+            old.write_text("Reference",encoding="utf-8")
+            ws=Workspace(Mock(model="test"),Mock(),Mock(),main.atomic_write,root)
+            ws.command("/attach old.txt")
+            with self.assertRaisesRegex(ValueError,"missing.pdf"):
+                ws.command("/import missing.pdf")
+            self.assertEqual(ws.attachments,[old])
     def test_scan_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"scan.pdf"
