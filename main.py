@@ -8,7 +8,8 @@ from pathlib import Path
 
 import requests
 from locks import exclusive, LockError
-from workspace import Workspace, load_model_preference
+from workspace import Workspace, load_model_preference, references, checked_path
+from retrieval import user_request, retrieve, context_budget
 from terminal_ui import Activity, stage, message, result, check_cancelled
 from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
 from revision import revise_document, parse_reference, RevisionError, check_references
@@ -164,7 +165,7 @@ PAGE_PATTERN = re.compile(
 
 def requested_pages(request):
     # Do not interpret "page 2" or mathematical numbers unrelated to page length.
-    match = PAGE_PATTERN.search(request)
+    match = PAGE_PATTERN.search(user_request(request))
     if not match:
         return None
     value = match.group(1).lower()
@@ -949,13 +950,19 @@ def main(argv=None):
         else:
             request = input("What mathematical document would you like to create or revise?\n> ")
         source = args.file
-        if source is None:
-            # Shell quoting has already grouped an @path containing spaces.
-            if args.request and args.request[0].startswith("@") and args.request[0].lower().endswith(".tex"):
-                source = Path(args.request[0][1:])
-                request = " ".join(args.request[1:])
-            else:
-                source, request = parse_reference(request)
+        # Shell quoting has already grouped @paths containing spaces.
+        # One-shot CLI retains its established meaning: a referenced target
+        # is revised; further references provide context only.
+        if args.request:
+            joined=" ".join('@'+json.dumps(token[1:],ensure_ascii=False) if token.startswith("@") and token.lower().endswith(".tex") and " " in token else token for token in args.request)
+        else:
+            joined=request
+        refs,request=references(joined)
+        if source is None and refs:
+            source=refs.pop(0)
+        if refs:
+            context,_=retrieve([checked_path(p) for p in refs],request,context_budget(ai,request))
+            request+=context
         if not request.strip():
             raise GenerationError("Enter a mathematical topic or revision request.")
         if args.in_place and source is None:

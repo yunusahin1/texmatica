@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "texmatica"
-version = "0.25.0"
+version = "0.26.0"
 description = "TeXMatica: a local AI workspace for mathematical LaTeX and PDF documents."
 requires-python = ">=3.9"
 dependencies = ["requests>=2.31", "rich>=13.7,<15", "prompt-toolkit>=3.0.52,<4"]
@@ -13,4 +13,4 @@ dependencies = ["requests>=2.31", "rich>=13.7,<15", "prompt-toolkit>=3.0.52,<4"]
 texmatica = "main:main"
 
 [tool.setuptools]
-py-modules = ["main", "symbolic", "ledger", "revision", "texcheck", "locks", "quality", "workspace", "terminal_ui", "full_workspace", "conversation", "math_display", "system_clipboard"]
+py-modules = ["main", "symbolic", "ledger", "revision", "texcheck", "locks", "quality", "workspace", "terminal_ui", "full_workspace", "conversation", "math_display", "system_clipboard", "retrieval"]

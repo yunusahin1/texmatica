@@ -279,3 +279,25 @@ Interactive TeXMatica now defaults to a full-screen terminal application with a 
 The conversation has an independent scroll viewport: mouse wheel scrolls wrapped visual lines, PgUp/PgDn scroll pages (also from the input box), F4 focuses the conversation, Home/End jump to the beginning/latest, and Ctrl+End or the Latest button resumes following new output. Incoming messages do not move your reading position. Responses render Markdown, while requests, completion summaries and notices are visually distinct. The transcript is bounded in memory.
 
 Conversation math is rendered to readable Unicode (Greek letters, operators, fractions, roots and supported superscripts/subscripts). It is a display-only transformation, not PDF-quality TeX rendering; unsupported macros and code blocks are preserved. Drag-select text in the conversation and press Ctrl+C to copy the rendered selection. F4 then Ctrl+A selects conversation text; F7 or Copy all copies the original transcript, including original LaTeX. Ctrl+C cancels an active operation only when there is no conversation selection. WSL uses Windows clip.exe; macOS uses pbcopy; Linux uses wl-copy, xclip or xsel when available. If no system clipboard utility works, the text is copied to the application's internal clipboard only. No new dependencies.
+
+
+## Document intelligence
+
+Reference up to four existing TeX documents in a natural-language request:
+
+    Compare @notes.tex @book.tex on their definitions of compactness.
+    Create a concise summary using @notes.tex @book.tex.
+    @target.tex @reference.tex Revise the target using the reference's notation.
+
+Quoted paths with spaces are supported. For revisions, only the first
+reference is edited; the other files are read-only context. The ordinary
+non-destructive revision behavior remains unchanged. In one-shot CLI use,
+a referenced target continues to mean revision (use the interactive workspace
+to create a new document from multiple sources).
+
+TeXMatica scans bounded local sources and ranks heading/paragraph-sized
+passages using request terms and heading matches. It includes exact excerpts
+with file names and line ranges, within a shared context budget. This is
+lexical retrieval, not a claim of complete semantic reading. Unselected
+files, external assets and recursive includes are not automatically read.
+References are limited to four UTF-8 .tex files, each at most 2 MB.

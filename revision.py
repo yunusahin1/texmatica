@@ -2,6 +2,7 @@
 import json
 from locks import exclusive
 from terminal_ui import stage
+from retrieval import user_request, terms
 import hashlib
 import re
 from datetime import datetime
@@ -132,8 +133,18 @@ def select_blocks(ai, request, blocks):
     # Bounded catalogs allow selection across long books without passing full source.
     for offset in range(0, len(eligible), 16):
         batch = eligible[offset:offset+16]
+        query=set(terms(user_request(request)))
+        def preview(block):
+            text=block["text"].strip()
+            # Keep the beginning for orientation; include the best matching
+            # later window so a late theorem/equation is not invisible.
+            if len(text)<=350 or not query:
+                return text[:350]
+            windows=[text[i:i+240] for i in range(0,len(text),180)]
+            best=max(windows,key=lambda w:len(query.intersection(terms(w))))
+            return text[:100]+("\n…\n"+best if best not in text[:350] else text[100:350])
         catalog = [{"id": b["id"], "heading": b["title"],
-                    "preview": b["text"].strip()[:350]} for b in batch]
+                    "preview": preview(b)} for b in batch]
         ids = [b["id"] for b in batch]
         schema = {"type": "object", "required": ["ids"], "properties": {
             "ids": {"type": "array", "items": {"type": "integer", "enum": ids},

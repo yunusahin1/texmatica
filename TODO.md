@@ -83,7 +83,7 @@ Keep the CLI unchanged while improving internals.
 ## Ordered workspace roadmap
 
 1. [x] Full terminal workspace: persistent Explorer, mouse/keyboard navigation, conversation, framed input, task status, model selection and platform file opening.
-2. [ ] Document intelligence: bounded relevant retrieval, multiple references, project context.
+2. [x] Document intelligence: bounded section retrieval, exact source line ranges, multiple references, read-only comparison context and targeted revision previews. Live retrieval quality evaluation and arbitrary external assets remain open.
 3. [ ] Publication quality: layouts, diagrams, bibliography and formatting controls.
 4. [ ] Project intelligence: TEXMATICA.md conventions and reusable project instructions.
 5. [ ] Intelligent generation modes: adaptive effort and explicit overrides.
