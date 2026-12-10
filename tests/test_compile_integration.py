@@ -1,6 +1,8 @@
 import os
 import unittest
-from texcheck import available, compile_source
+import tempfile
+from pathlib import Path
+from texcheck import available, compile_source, publish_pdf
 import main
 
 @unittest.skipUnless(os.getenv("TUTORIAL_RUN_TEX_TEST")=="1","optional Docker integration")
@@ -17,6 +19,16 @@ class CompilerIntegration(unittest.TestCase):
                       "sections":[{"title":title,"scope":"Test","subsections":[]}]}
                 result=compile_source(main.assemble(plan,[body]))
                 self.assertTrue(result["ok"],result["log"])
+                self.assertTrue(result["pdf"].startswith(b"%PDF-"))
+                self.assertTrue(result["pdf"].rstrip().endswith(b"%%EOF"))
+
+    def test_publish_real_pdf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "math notes.tex"
+            source.write_text(r"\documentclass{article}\begin{document}$x^2=4$\end{document}", encoding="utf-8")
+            pdf = publish_pdf(source)
+            self.assertEqual(pdf, source.with_suffix(".pdf"))
+            self.assertTrue(pdf.read_bytes().startswith(b"%PDF-"))
 
     def test_invalid_command_fails(self):
         result=compile_source(r"\documentclass{article}\begin{document}\thiscommanddoesnotexist\end{document}")

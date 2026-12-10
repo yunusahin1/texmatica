@@ -31,8 +31,16 @@ class ExtendedTests(unittest.TestCase):
     @patch("texcheck.shutil.which", return_value="/usr/bin/docker")
     @patch("texcheck.subprocess.run")
     def test_no_host_mount_or_network(self, run, which):
-        run.return_value.returncode = 0
-        self.assertTrue(compile_source("source")["ok"])
+        def fake_run(args, **kwargs):
+            if "run" in args:
+                kwargs["stdout"].write(b"%PDF-1.5\nmock\n%%EOF\n")
+                kwargs["stderr"].write(b"Output written on document.pdf (1 page, 20 bytes).")
+            return Mock(returncode=0)
+        run.side_effect = fake_run
+        outcome = compile_source("source")
+        self.assertTrue(outcome["ok"])
+        self.assertTrue(outcome["pdf"].startswith(b"%PDF-"))
+        self.assertIn("Output written", outcome["log"])
         args = run.call_args_list[0].args[0]
         for option in ["--network=none","--read-only","--cap-drop=ALL","--pull=never"]:
             self.assertIn(option,args)

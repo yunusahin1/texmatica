@@ -218,10 +218,10 @@ def clear_old_audit(prefix):
         return "".join(lines[i:])
     return prefix
 
-def revise_document(ai, source_path, request, review, write, in_place=False, *, audit=None, validate=None, compiler=None):
+def revise_document(ai, source_path, request, review, write, in_place=False, *, audit=None, validate=None, compiler=None, publish=None):
     with exclusive(Path(source_path).resolve()):
         return _revise_document(ai, source_path, request, review, write, in_place,
-                                audit=audit, validate=validate, compiler=compiler)
+                                audit=audit, validate=validate, compiler=compiler, publish=publish)
 
 INCLUDE_SCAN = re.compile(r"%[^\r\n]*|\\(input|include)\s*\{([^{}\r\n]+)\}|\\.")
 
@@ -312,7 +312,7 @@ def revise_preamble(ai, request, text):
             error = "\nCorrect the previous validation error: " + str(exc)
     raise RevisionError("Could not validate revised preamble." + error)
 
-def _revise_document(ai, source_path, request, review, write, in_place=False, *, audit=None, validate=None, compiler=None):
+def _revise_document(ai, source_path, request, review, write, in_place=False, *, audit=None, validate=None, compiler=None, publish=None):
     """Change selected source blocks; preserve the original project unless explicitly replacing a standalone file."""
     source_path = Path(source_path)
     if source_path.suffix.lower() != ".tex" or not source_path.is_file():
@@ -409,6 +409,8 @@ def _revise_document(ai, source_path, request, review, write, in_place=False, *,
         destination = source_path.with_name(f"{source_path.stem}-revised-{stamp}.tex")
     write(destination, prefix + result + suffix)
     checkpoint.unlink(missing_ok=True)
+    if publish is not None:
+        publish(destination)
     return destination
 
 def parse_reference(request):

@@ -1,6 +1,6 @@
 # Tutorial CLI
 
-Ask for any mathematics document, get a LaTeX file. Uses local Gemma 4 through Ollama.
+Ask for any mathematics document, get editable LaTeX and a compiled PDF. Uses local Gemma 4 through Ollama.
 
 ## Install
 
@@ -46,7 +46,8 @@ You can also run python main.py instead of tutorial.
 
 The program decides the document type, language, level and structure automatically.
 It automatically plans chapters and subsections, drafts and reviews each unit,
-checks basic LaTeX structure and saves one standalone .tex file in documents/.
+checks basic LaTeX structure and saves a standalone .tex file in documents/.
+It automatically compiles a matching .pdf when the isolated compiler is installed.
 Gemma 4 extracts supported polynomial calculations for exact independent checks
 of identities, derivatives, antiderivatives, definite integrals, values and
 candidate roots. A failed check triggers correction and rechecking. Extraction
@@ -93,7 +94,7 @@ with a live output-character count. Completed stages include timing and actual
 Ollama token counts when available. Raw model thinking is not displayed or saved.
 Non-terminal output stays plain. Set TUTORIAL_PLAIN=1 to disable the enhanced UI.
 
-Commands: /help, /files, /open PATH, /status, /diff, /undo, /resume,
+Commands: /help, /files, /open PATH, /status, /compile, /diff, /undo, /resume,
 /new and /exit. /undo selects a previous copy; it does not delete or overwrite
 files. Ctrl-C cancels the current request and preserves completed checkpoints.
 The model chooses create, revise or answer; it cannot execute shell commands or
@@ -132,22 +133,28 @@ edits are supported. Literal local body inputs/includes can be flattened into a
 separate standalone revised copy; external assets, preamble includes, dynamic
 include paths and in-place multi-file editing are not supported.
 Selection and review are model-based; verify edits and compile trusted source
-yourself. It is not a TeX compiler.
+yourself. Automatic compilation requires the isolated compiler setup below.
 
-## Optional isolated LaTeX validation
+## Automatic PDF compilation (one-time compiler setup)
 
-If Docker is installed, build the local compiler image once:
+Install and start Docker, then build the PDF-capable compiler image once from the repository root (also required if you used the older validation-only image):
 
-    docker build -f docker/Dockerfile -t tutorial-cli-tex:local .
+    docker build -f docker/Dockerfile -t tutorial-cli-tex:pdf-v1 .
 
-Creation and revision automatically detect this image and compiles generated TeX in an
+Creation and revision automatically detect this image and compile generated TeX in an
 unprivileged, network-disabled, resource-limited container with no host mounts.
 It attempts to repair identifiable section-level compiler errors (selected blocks
 only during revision); otherwise it
 keeps the .tex and prints/comments a warning. The Docker image uses LuaLaTeX with Noto Serif when available. English and
 seven additional languages have localized theorem labels. Other writing systems
-may require additional fonts or typesetting packages. No PDF is retained. Without the
-image, structural checks still run and the CLI prints a validation warning.
+may require additional fonts or typesetting packages. After creation or revision,
+the exact saved .tex source is compiled automatically and the matching .pdf is
+saved beside it, with the same filename stem. No extra generation command is
+needed. The final PDF is written atomically after successful compilation; aux
+files stay in the container. Use /compile on the active document to retry without
+regenerating it. Without the image, or if compilation fails, the source remains
+available and the terminal reports why no new PDF was saved. An existing PDF is
+preserved on failure and explicitly reported as potentially stale.
 Docker isolation is not a formal security guarantee. Never compile unknown TeX
 on the host; use a dedicated VM for higher-risk sources.
 

@@ -14,7 +14,7 @@ from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.styles import Style
 
-COMMANDS = ("/help", "/files", "/open", "/status", "/diff", "/undo", "/resume", "/new", "/exit")
+COMMANDS = ("/help", "/files", "/open", "/status", "/compile", "/diff", "/undo", "/resume", "/new", "/exit")
 
 def safe(text):
     return "".join(c for c in str(text) if c in "\n\t" or (ord(c) >= 32 and not 127 <= ord(c) <= 159))

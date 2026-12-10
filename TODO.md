@@ -3,11 +3,13 @@
 ## Non-negotiable requirements
 
 - One natural-language request, no mandatory flags, questions, menus or manual planning.
-- Gemma 4 via local Ollama, pip installation, one standalone editable .tex result.
+- Gemma 4 via local Ollama, pip installation, one standalone editable .tex result and matching compiled PDF when the isolated compiler is configured.
 - No unrelated tutorial modes, web UI, databases, or orchestration frameworks.
 - Never imply AI-reviewed mathematics is formally verified; never execute untrusted TeX on the host.
 
 ## P0 — Reliability and quality
+
+- [x] Automatically publish a matching PDF after creation and revision, transfer binary output from the isolated compiler, retain source on failure, and support /compile retry.
 
 - [x] Respect explicit short page targets with a one-unit plan, prose budget, page count diagnostics and bounded optional compiler-assisted resizing; invalidate old page-target checkpoint plans.
 - [x] Separate malformed optional symbolic extraction from actual arithmetic failures, retain grounded valid checks, and preserve otherwise valid source with visible warnings.

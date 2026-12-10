@@ -6,6 +6,7 @@ import re
 import sys
 from pathlib import Path
 from locks import exclusive
+from texcheck import publish_pdf
 from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff
 
 MAX_HISTORY = 16
@@ -23,6 +24,7 @@ Workspace commands:
   /files            List local .tex files (limited to the workspace)
   /open PATH        Set the active .tex file without modifying it
   /status           Show the active file and session status
+  /compile          Compile the active file to PDF (no model request)
   /diff             Compare the active file with its preceding version
   /undo             Select the preceding version (does not delete or overwrite files)
   /resume           Resume the last saved session
@@ -232,6 +234,11 @@ class Workspace:
             self.select(arg.strip("\"'"))
         elif command=="/status":
             self.status()
+        elif command=="/compile":
+            if not self.active:
+                raise SessionError("No active document. Use /open PATH or @file.tex.")
+            with exclusive(self.active.resolve()):
+                publish_pdf(self.active)
         elif command=="/resume":
             self.resume()
             self.status()

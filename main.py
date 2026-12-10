@@ -12,7 +12,7 @@ from workspace import Workspace
 from terminal_ui import Activity, stage, message, result
 from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
 from revision import revise_document, parse_reference, RevisionError, check_references
-from texcheck import available as compiler_available, compile_source, error_unit, CompileError
+from texcheck import available as compiler_available, compile_source, error_unit, CompileError, publish_pdf
 from symbolic import CHECK_SCHEMA, EXTRACTION_PROMPT, CheckError, inspect_claims
 from ledger import (ENTRY_SCHEMA, LedgerError, extract_entries, extraction_prompt,
                     relevant_memory, audit_document)
@@ -871,6 +871,7 @@ def _generate_document(ai, request, directory):
     path = directory / f"{slug}-{stamp}.tex"
     atomic_write(path, audit_comments(issues) + compiler_comments(compile_warnings) + assemble(plan, bodies))
     checkpoint.unlink(missing_ok=True)
+    publish_pdf(path)
     return path
 
 def main(argv=None):
@@ -891,7 +892,7 @@ def main(argv=None):
         if not args.request and not args.file and not args.in_place and sys.stdin.isatty():
             def edit(client, source, request):
                 return revise_document(client, source, request, reviewed_unit, atomic_write, False,
-                                       audit=audit_revision, validate=validate_revision_checkpoint, compiler=compile_revision)
+                                       audit=audit_revision, validate=validate_revision_checkpoint, compiler=compile_revision, publish=publish_pdf)
             return Workspace(ai, generate_document, edit, atomic_write,
                              errors=(GenerationError, LockError)).run(resume=args.resume_session)
         if args.request:
@@ -914,7 +915,7 @@ def main(argv=None):
             raise GenerationError("--in-place requires a file reference.")
         if source is not None:
             path = revise_document(ai, source, request, reviewed_unit, atomic_write, args.in_place,
-                                   audit=audit_revision, validate=validate_revision_checkpoint, compiler=compile_revision)
+                                   audit=audit_revision, validate=validate_revision_checkpoint, compiler=compile_revision, publish=publish_pdf)
             result(f"Revised: {path}")
         else:
             path = generate_document(ai, request)
