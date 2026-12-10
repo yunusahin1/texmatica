@@ -467,3 +467,26 @@ it can regenerate the unit with self-contained dependencies. All accepted
 units still pass structural, reference and exact-calculation checks.
 Unresolved references are never silently accepted. Existing checkpoint
 identities are unchanged in v0.31.4.
+
+
+## Correcting requests and removing repeated content
+
+Use F8 or Edit request to recall the most recent prompt into the full-screen
+editor. /history lists recent request numbers; /edit N recalls a particular
+request, including failed requests. Edit the text before sending. Existing
+documents are not changed by recalling a prompt. /forget N removes matching
+request/answer exchanges from future session context, without deleting
+existing files, visible transcript, or checkpoints. The last 16 requests
+are saved, with consecutive identical prompts stored only once.
+
+Use ordinary revision requests to add, replace or remove content in the
+active document, for example "Add an example to the proof" or "Remove section
+Examples". An exact unambiguous section title enables deterministic whole-section
+removal, including its contiguous subsections; reference validation rejects
+removal that would create dangling references. Original files remain unchanged.
+
+Generation prompts explicitly distinguish current scope from previously covered
+units. Substantial exact repeated prose is detected and reported as a notice;
+necessary mathematical repetition is not automatically removed. Semantic
+repetition can still occur. Ask to remove repeated explanations for a targeted
+revision.

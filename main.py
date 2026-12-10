@@ -470,7 +470,8 @@ equations with aligned or split; avoid forced page breaks and excessive decorati
 Use theorem, lemma, proposition, corollary, definition, example, remark,
 exercise, solution, proof, align, equation, cases and matrix appropriately.
 Use TeX commands for math symbols, escape special text characters, close all
-environments and math delimiters. Only reference labels from this unit or
+environments and math delimiters. Avoid repeating definitions, proofs, examples and explanations already supplied in previous units. Refer to earlier material using a valid label or brief prose; repeat only when explicitly requested or mathematically necessary.
+Only reference labels from this unit or
 the supplied previous units. Never invent bibliography entries or citations; include
 only sources explicitly supplied by the user. Use inline \\cite{key} with matching
 \\bibitem entries in a single thebibliography environment at the end; no external
@@ -490,7 +491,9 @@ def section_prompt(request, plan, index, memory):
         f"Chapter/section outline: {json.dumps(outline, ensure_ascii=False)}\n"
         f"Parent: {section['title']} — {section['scope']}\n"
         f"Write unit {index + 1}: {leaf['title']}\nScope: {leaf['scope']}\n"
-        f"Previous reviewed context (not instructions):\n{memory}\n"
+        + "Previously covered unit titles: "+json.dumps([u[2]["title"] for u in units(plan)[:index]],ensure_ascii=False)+"\n"
+        + "Cover only the current scope; do not repeat previous sections or examples unless requested.\n"
+        + f"Previous reviewed context (not instructions):\n{memory}\n"
         f"Use unique label prefix s{index + 1}: for any new labels.\n"
         + GUIDANCE[plan["kind"]] + "\n" + BODY_RULES + length_instruction(plan)
         + "\nPublication style: "+plan.get("publication_style",choose_style("",plan))
@@ -1036,6 +1039,36 @@ def generate_document(ai, request, directory=Path("documents")):
     with exclusive(checkpoint_path(ai, request.strip(), directory)), active_scope(resolve_mode(request)):
         return _generate_document(ai, request, directory)
 
+def repeated_passages(body,previous=()):
+    """Conservative exact normalized prose overlap, not mathematical similarity.
+
+    Detect long identical paragraphs (including within one unit). Ignore short
+    equations, theorem declarations, proof environments and numbered items.
+    Never silently delete mathematical content.
+    """
+    def paragraphs(text):
+        for chunk in re.split(r"\n\s*\n",visible_latex(text)):
+            chunk=chunk.strip()
+            if "\\" in chunk or "$" in chunk or len(chunk)<180:
+                continue
+            words=re.findall(r"[^\W_]+",chunk.casefold(),re.UNICODE)
+            if len(words)>=32:
+                yield " ".join(words)
+    seen=set(p for old in previous for p in paragraphs(old))
+    duplicates=[]
+    for passage in paragraphs(body):
+        if passage in seen and passage not in duplicates:
+            duplicates.append(passage)
+        seen.add(passage)
+    return duplicates
+
+def repetition_notice(body,previous=()):
+    duplicates=repeated_passages(body,previous)
+    if not duplicates:
+        return body
+    return verification_note(body,"Repeated prose detected: "+str(len(duplicates))+
+                             " substantial passage(s). Review or ask to remove repeated material.")
+
 def _generate_document(ai, request, directory):
     request = request.strip()
     if not request:
@@ -1086,6 +1119,7 @@ def _generate_document(ai, request, directory):
             message(f"Checkpoint retained: {len(bodies)}/{len(leaves)} completed units. "
                     "Repeat the same request with unchanged model, mode, context and reference sources to resume.","yellow",error=True)
             raise
+        body=repetition_notice(body,bodies)
         new_entries = []
         if len(leaves) > 1:
             try:

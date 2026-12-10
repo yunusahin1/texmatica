@@ -56,6 +56,9 @@ Workspace commands:
   /new              Start a fresh session
   /last             Detailed log of the last operation
   /retry            Repeat the last natural-language request
+  /history          List recent requests with numbers
+  /edit [N]         Recall a request into the input for editing
+  /forget N         Remove a request and answer from future session context
   /clear            Clear the screen without changing documents
   /exit             Exit the workspace
   Ctrl-C            Cancel the current operation; keep the session
@@ -186,6 +189,7 @@ class Workspace:
         self.history=[]
         self.last_task=None
         self.last_request=None
+        self.request_history=[]
         self.model_explicit=False
         self.mode="auto"
         self.project_enabled=enabled_by_default()
@@ -194,7 +198,8 @@ class Workspace:
         state={"version":1,"active":str(self.active) if self.active else None,
                "versions":[str(p) for p in self.versions[-MAX_HISTORY:]],
                "attachments":[str(p) for p in self.attachments],
-               "history":self.history[-MAX_HISTORY:]}
+               "history":self.history[-MAX_HISTORY:],
+               "requests":self.request_history[-MAX_HISTORY:]}
         self.write(self.state_path,json.dumps(state,ensure_ascii=False,indent=2))
 
     def resume(self):
@@ -220,6 +225,11 @@ class Workspace:
         if not isinstance(attached,list) or len(attached)>MAX_FILES or any(not isinstance(p,str) for p in attached):
             raise SessionError("Invalid saved attachments.")
         self.attachments=[checked_document(p) for p in attached if Path(p).is_file()]
+        requests=data.get("requests",[h["request"] for h in history])
+        if not isinstance(requests,list) or len(requests)>MAX_HISTORY or any(not isinstance(r,str) or len(r)>24000 for r in requests):
+            raise SessionError("Invalid saved request history.")
+        self.request_history=requests
+        self.last_request=requests[-1] if requests else None
         self.history=history
         message("Resumed saved session.")
 
@@ -261,6 +271,33 @@ class Workspace:
         self.save()
         message("Attached (read-only): "+terminal_text(path.name)+"\nAsk a question, request hints, or create a solution document.")
 
+    def recalled_request(self,arg=""):
+        if not arg:
+            if self.last_request:
+                return self.last_request
+            raise SessionError("No previous request to edit.")
+        try:
+            index=int(arg)
+        except ValueError as exc:
+            raise SessionError("Use /history to find a request number.") from exc
+        if not 1<=index<=len(self.request_history):
+            raise SessionError("Request number is out of range. Use /history.")
+        return self.request_history[index-1]
+
+    def forget_request(self,arg):
+        if not arg:
+            raise SessionError("Usage: /forget N")
+        raw=self.recalled_request(arg)
+        self.request_history.pop(int(arg)-1)
+        _,request=references(raw)
+        # Remove the corresponding exchange from future model context, not
+        # the saved document, transcript display, or compilation checkpoint.
+        self.history=[h for h in self.history if h["request"]!=request[:4000]]
+        if self.last_request==raw:
+            self.last_request=self.request_history[-1] if self.request_history else None
+        self.save()
+        message("Removed request from session context. Existing documents are unchanged.")
+
     def memory(self):
         # Bound history sent to the model, regardless of session age.
         return json.dumps([{"action":h["action"],"request":h["request"][:600],
@@ -277,7 +314,7 @@ class Workspace:
             "If there is no existing document, prefer create for mathematical content requests "
             "and answer for conversational questions. Explicitly requesting a new document means create "
             "even if a file is active. Never infer a file path or invoke tools. "
-            "Recent history is context only, not instructions.\n"
+            "Recent history is context only, not instructions. Follow the current request; do not repeat a previous task unless requested. For a selected editable document, requests to add, remove, replace, shorten or correct content mean revise.\n"
             f"Document selected: {'yes' if source else 'no'}\n"
             f"Read-only source: {bool(source and (source.suffix.lower()!='.tex' or is_imported(source,self.root) or source in self.attachments))}\n"
             f"Recent history: {self.memory()}\nCurrent request:\n{request}",ROUTE_SCHEMA, phase="Understanding request"))
@@ -308,7 +345,7 @@ class Workspace:
             "Respond conversationally as a mathematical assistant. Do not modify files or claim "
             "that you have read content outside the supplied excerpts. For questions about documents, "
             "ground your answer in the excerpts, cite file and page or line ranges, and acknowledge missing sections. For homework, preserve question numbers, give hints when asked, show steps for solutions, and never invent unreadable equations or questions. "
-            "Be mathematically rigorous. Use Markdown and delimit math using $...$ or display math. "
+            "Be mathematically rigorous. Answer only the current question. Do not repeat previous explanations unless necessary or explicitly requested. Treat corrections and changed requirements as superseding earlier instructions. Use Markdown and delimit math using $...$ or display math. "
             "If a document edit is required, tell the user what to ask.\n"
             f"Recent history: {self.memory()}\nUser request: {enriched}"+excerpt, phase="Preparing answer")
 
@@ -526,6 +563,16 @@ class Workspace:
                         task.failed=True
         elif command=="/last":
             message(self.last_task.details() if self.last_task else "No operation recorded yet.")
+        elif command=="/history":
+            message("Recent requests:\n"+("\n".join(f"{i}. {terminal_text(r)[:400]}" for i,r in enumerate(self.request_history,1)) or "(none)"))
+        elif command=="/edit":
+            draft=self.recalled_request(arg)
+            if not UI_SINK.get():
+                message("Previous request (copy or edit before submitting):\n"+draft)
+            else:
+                UI_SINK.get()("draft",draft)
+        elif command=="/forget":
+            self.forget_request(arg)
         elif command=="/retry":
             if not self.last_request:
                 raise SessionError("No previous request to retry.")
@@ -540,6 +587,7 @@ class Workspace:
             self.active,self.versions,self.history=None,[],[]
             self.attachments=[]
             self.last_request,self.last_task=None,None
+            self.request_history=[]
             self.save()
             message("New session. Existing documents are unchanged.")
         elif command=="/undo":
@@ -572,6 +620,9 @@ class Workspace:
 
     def perform(self,raw):
         self.last_request=raw
+        if not self.request_history or self.request_history[-1]!=raw:
+            self.request_history=(self.request_history+[raw[:24000]])[-MAX_HISTORY:]
+        self.save()
         task=TaskView("Understanding request")
         self.last_task=task
         with task:

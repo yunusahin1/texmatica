@@ -223,7 +223,7 @@ class FullWorkspace:
         return ("class:action"," ["+label+"] ",clicked)
 
     def actions(self):
-        return FormattedText([self.action("Files","/files"),self.action("Import","/import"),self.action("Model","/model"),self.action("Mode","/mode"),
+        return FormattedText([self.action("Files","/files"),self.action("Import","/import"),self.action("Model","/model"),self.action("Mode","/mode"),self.action("Edit request","/edit"),
             self.action("Stats","/stats"),self.action("View PDF","/view"),self.action("Compile","/compile"),self.action("Project","/project"),
             self.action("Help","/help")])
 
@@ -234,7 +234,7 @@ class FullWorkspace:
         active=self.ws.active.name if self.ws.active else "New document"
         if self.ws.attachments:
             active=f"{len(self.ws.attachments)} attached · "+active
-        return FormattedText([("class:dim"," "+safe(active)+" · F2 files · F3 input · F4 chat · PgUp/PgDn scroll · Ctrl+End latest · F7 copy all · Ctrl+L redraw")])
+        return FormattedText([("class:dim"," "+safe(active)+" · F2 files · F3 input · F4 chat · PgUp/PgDn scroll · Ctrl+End latest · F7 copy all · F8 edit · Ctrl+L redraw")])
 
     def status_text(self):
         if self.busy:
@@ -353,6 +353,9 @@ class FullWorkspace:
         def paste_to_input(event):
             self.focus_input()
             self.editor.buffer.insert_text(event.data.replace("\r\n","\n").replace("\r","\n"))
+        @keys.add("f8",eager=True)
+        def edit_request(event):
+            self.submit("/edit")
         @keys.add("f4")
         def transcript_focus(event):
             self.app.layout.focus(self.chat)
@@ -433,6 +436,14 @@ class FullWorkspace:
                 warnings=value["warnings"]
                 self.append("\n".join(w[:400] for w in warnings[:3])+
                     (f"\n{len(warnings)-3} more notices · /last" if len(warnings)>3 else "\n/last for details"),"warning")
+        elif kind=="draft":
+            if self.editor.text.strip():
+                self.append("Input already contains a draft. Clear it before recalling a request.","warning")
+            else:
+                self.editor.text=value
+                self.editor.buffer.cursor_position=len(value)
+                self.focus_input()
+                self.notice="Edit recalled request, then Enter to send"
         elif kind=="task":
             self.snapshot=value
         elif kind=="models":
@@ -518,7 +529,7 @@ class FullWorkspace:
         finally:
             self.busy=False
             self.snapshot=None
-            self.notice="Ready"
+            self.notice="Edit recalled request, then Enter to send" if text.startswith("/edit") and self.editor.text else "Ready"
             self.refresh_files()
             if text.startswith("/model ") or text.startswith("/open "):
                 self.sidebar_mode="files"
