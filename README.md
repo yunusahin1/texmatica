@@ -384,3 +384,29 @@ Conversation-only answers still use a single answer call. Checkpoint identities
 include the effort policy and preference; older checkpoints are not reused
 across this policy upgrade. No mode formally verifies general proofs or
 guarantees accuracy, and real speed depends on the local model and hardware.
+
+
+## Model management
+
+Use /model info to inspect the active model's reported capabilities,
+parameter size, quantization and architecture context length. When selecting
+a model, TeXMatica attempts metadata discovery; older Ollama versions may
+not report capabilities. Known embedding-only or remote-backed models are
+not accepted as local generation models. /context N (or --context N) sets
+the requested context window, between 2048 and 131072 tokens; the request
+is capped by the model's reported context length when known. This is not
+automatic hardware-based sizing. Larger contexts may exceed available memory.
+
+Use /stats for actual last-call token speed (eval_count / eval_duration),
+prompt tokens versus requested context, and the loaded-model memory snapshot
+from Ollama. These are not free system memory or peak resource measurements.
+The full-screen task status also displays the current model and latest
+reported speed/context metrics.
+
+Optional independent review: /reviewer NAME (or --reviewer NAME) selects an
+installed local text-generation model for Standard, Deep and Long review
+passes. /reviewer lists choices; /reviewer off returns to the author model.
+Fast has no separate review pass. Planning, writing, repairs and arithmetic
+extraction still use the author. Reviewer selection is session-local and
+included in checkpoint identities. A second model does not guarantee
+mathematical correctness. It may load additional weights and consume memory.

@@ -8,6 +8,7 @@ on:
       - 'main.py'
       - 'quality.py'
       - 'publication.py'
+      - 'model_management.py'
       - 'tests/test_compile_integration.py'
       - 'tests/test_local_compiler.py'
       - '.github/workflows/tex-integration.yml'

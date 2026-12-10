@@ -7,6 +7,7 @@ import time
 from contextvars import ContextVar
 from importlib.metadata import version, PackageNotFoundError
 from pathlib import Path
+from model_management import metric_line
 
 from rich.console import Console, Group
 from rich.markdown import Markdown
@@ -28,7 +29,7 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.key_binding import KeyBindings
 
 COMMANDS = ("/help", "/files", "/open", "/status", "/compile", "/diff", "/undo",
-            "/resume", "/new", "/last", "/retry", "/clear", "/view", "/model", "/mode", "/project", "/exit")
+            "/resume", "/new", "/last", "/retry", "/clear", "/view", "/model", "/mode", "/project", "/reviewer", "/context", "/stats", "/exit")
 COMMAND_HELP = {
     "/help":"Commands and keyboard shortcuts", "/files":"Browse LaTeX documents",
     "/open":"Select a document", "/status":"Current workspace",
@@ -36,7 +37,7 @@ COMMAND_HELP = {
     "/resume":"Restore saved session", "/new":"Start a new session",
     "/last":"Detailed log of the last operation", "/retry":"Repeat the last request",
     "/clear":"Clear screen, keep session", "/view":"Open a PDF or TeX file in the desktop viewer",
-    "/model":"Choose an installed Ollama model", "/mode":"Select document generation effort", "/project":"Inspect or initialize project writing defaults", "/exit":"Exit TeXMatica",
+    "/model":"Choose an installed Ollama model", "/mode":"Select document generation effort", "/project":"Inspect or initialize project writing defaults", "/reviewer":"Select separate reviewer model", "/context":"Configure context tokens", "/stats":"Inspect model speed and loaded memory", "/exit":"Exit TeXMatica",
 }
 ACTIVE_TASK = ContextVar("texmatica_active_task", default=None)
 UI_SINK = ContextVar("texmatica_ui_sink", default=None)
@@ -314,6 +315,8 @@ class TaskView:
         self.section_count = None
         self.started = 0.0
         self.model_calls = 0
+        self.active_model = None
+        self.last_metrics = {}
         self.tokens = 0
         self.has_tokens = False
         self.warnings = []
@@ -369,8 +372,9 @@ class TaskView:
         self.state = "working"
         self.note(value)
 
-    def begin_model(self, phase):
+    def begin_model(self, phase, model=None):
         self.phase = safe(phase)
+        self.active_model = model
         self.state = "waiting for model"
         self.thinking = False
         self.output_chars = 0
@@ -387,13 +391,16 @@ class TaskView:
             self.last_refresh = now
             self.refresh()
 
-    def end_model(self, phase, elapsed, tokens, completed):
+    def end_model(self, phase, elapsed, tokens, completed, metrics=None):
+        if metrics:
+            self.last_metrics = metrics
         if tokens is not None:
             self.tokens += tokens
             self.has_tokens = True
         self.state = "working"
         self.note(f"{phase} · {'done' if completed else 'interrupted'} ({duration(elapsed)}"
-                  + (f" · {tokens:,} tokens" if tokens is not None else "") + ")")
+                  + (f" · {tokens:,} tokens" if tokens is not None else "") + ")"
+                  + (" · "+metric_line(metrics) if metrics and metric_line(metrics) else ""))
 
     def artifact(self, text, path=None):
         value=safe(text).strip()
@@ -424,7 +431,8 @@ class TaskView:
             self.sink("task",{"phase":self.phase,"state":self.state,"section":self.section,
                 "section_count":self.section_count,"started":self.started,"model_calls":self.model_calls,
                 "tokens":self.tokens if self.has_tokens else None,"output_chars":self.output_chars,
-                "warnings":len(self.warnings)})
+                "warnings":len(self.warnings),"active_model":self.active_model,
+                "last_metrics":dict(self.last_metrics)})
         elif self.live:
             self.live.refresh()
 
@@ -439,6 +447,10 @@ class TaskView:
         if self.has_tokens:
             stats += f"  ·  {self.tokens:,} generated tokens"
         rows = [header, Text(stats, style="dim")]
+        measured=metric_line(self.last_metrics)
+        if measured:
+            rows.append(Text("  Last call · "+measured,style="dim"))
+            stats+="\nLast call · "+measured
         if self.artifact_paths:
             # Only report paths explicitly supplied by the application; no parsing model text.
             rows.append(document_tree(Path.cwd(), list(self.artifact_paths.values()),
@@ -502,8 +514,10 @@ def show_diff(lines):
 
 class Activity:
     """One request's live status, based on actual received Ollama stream fields."""
-    def __init__(self, phase, enabled=None):
+    def __init__(self, phase, enabled=None, *, model=None):
         self.phase = safe(phase)
+        self.model = model
+        self.metrics = None
         self.enabled = interactive() if enabled is None else enabled
         self.thinking_chars = 0
         self.output_chars = 0
@@ -518,7 +532,7 @@ class Activity:
         self.started = time.monotonic()
         self.owner = ACTIVE_TASK.get()
         if self.owner is not None:
-            self.owner.begin_model(self.phase)
+            self.owner.begin_model(self.phase,self.model)
         if self.enabled and (self.owner is None or not self.owner.enabled):
             self.progress = Progress(SpinnerColumn(style="bright_magenta"),
                 TextColumn("{task.description}", markup=False),
@@ -544,15 +558,16 @@ class Activity:
                 label = "waiting for model"
             self.progress.update(self.task, description=self.phase + " · " + label)
 
-    def complete(self, data):
+    def complete(self, data, metrics=None):
         self.completed = True
+        self.metrics = metrics
         if type(data.get("eval_count")) is int and data["eval_count"] >= 0:
             self.tokens = data["eval_count"]
 
     def __exit__(self, exc_type, exc, tb):
         if self.owner is not None:
             self.owner.end_model(self.phase, time.monotonic()-self.started, self.tokens,
-                                 exc_type is None and self.completed)
+                                 exc_type is None and self.completed,self.metrics)
         if self.progress:
             self.progress.stop()
             elapsed = time.monotonic() - self.started

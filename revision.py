@@ -4,6 +4,7 @@ from locks import exclusive
 from terminal_ui import stage
 from retrieval import user_request, terms
 from effort import POLICY_VERSION, PREFERENCE, ACTIVE, resolve_mode, active_scope
+from model_management import reviewer_name
 import hashlib
 import re
 from datetime import datetime
@@ -192,6 +193,7 @@ def revision_checkpoint(ai, source_path, source, request, in_place):
     identity = {
         "version": REVISION_CACHE_VERSION,
         "effort_policy": POLICY_VERSION, "effort_preference": PREFERENCE.get(), "effort": ACTIVE.get(),
+        "reviewer": reviewer_name(ai),
         "path": str(source_path.resolve()),
         "source_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
         "request": request.strip(),

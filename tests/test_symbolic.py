@@ -52,7 +52,7 @@ class ExactMathTests(unittest.TestCase):
         body, labels = main.reviewed_unit(ai, "prompt", "s1:", [])
         self.assertEqual(body, good)
         self.assertEqual(labels, [])
-        self.assertIn("Exact polynomial checks failed", ai.generate.call_args_list[3].args[0])
+        self.assertIn("Exact mathematical checks failed", ai.generate.call_args_list[3].args[0])
 
     def test_empty_supported_claims(self):
         self.assertEqual(check_claims("An abstract theorem.", {"claims": []}), [])

@@ -29,6 +29,7 @@ from prompt_toolkit.widgets import TextArea, Frame
 
 from conversation import Conversation
 from system_clipboard import copy_text
+from model_management import metric_line
 from terminal_ui import (UI_SINK, CANCEL_EVENT, WorkspaceCompleter, safe, short_path,
                          duration, pdf_state, version_label, check_cancelled)
 
@@ -185,7 +186,7 @@ class FullWorkspace:
 
     def actions(self):
         return FormattedText([self.action("Files","/files"),self.action("Model","/model"),self.action("Mode","/mode"),
-            self.action("View PDF","/view"),self.action("Compile","/compile"),self.action("Project","/project"),
+            self.action("Stats","/stats"),self.action("View PDF","/view"),self.action("Compile","/compile"),self.action("Project","/project"),
             self.action("Help","/help")])
 
     def sidebar_hint(self):
@@ -205,9 +206,14 @@ class FullWorkspace:
             section=data.get("section")
             count=data.get("section_count")
             line=(f"Section {count[0]}/{count[1]} · " if count else "")+str(section or "")
+            if data.get("active_model"):
+                line+=" · "+str(data["active_model"])
             stats=f"{data.get('model_calls',0)} model calls"
             if data.get("tokens") is not None:
                 stats+=f" · {data['tokens']:,} tokens"
+            measured=metric_line(data.get("last_metrics",{}))
+            if measured:
+                stats+=" · last: "+measured
             if data.get("warnings"):
                 stats+=f" · {data['warnings']} notices"
             return FormattedText(parts+[("class:dim","\n "+safe(line)+"\n "+stats)])

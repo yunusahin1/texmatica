@@ -12,6 +12,8 @@ from workspace import Workspace, load_model_preference, references, checked_path
 from retrieval import user_request, retrieve, context_budget
 from project_context import read_project, with_project, enabled_by_default
 from effort import MODES, POLICY_VERSION, PREFERENCE, ACTIVE, resolve_mode, preference_scope, active_scope, guidance
+from model_management import (model_metadata, effective_context, validate_context, reviewer_name,
+                              review_generate, generation_metrics, telemetry, loaded_models)
 from publication import STYLES, choose_style, style_preamble, diagram_preamble, bibliography_preamble, external_diagram_command
 from terminal_ui import Activity, stage, message, result, check_cancelled
 from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
@@ -58,6 +60,8 @@ class Ollama:
         self.tokens = tokens
         self.timeout = timeout
         self.metrics = []
+        self.reviewer = None
+        self.capabilities = {}
 
     def list_models(self):
         """Read locally registered Ollama models without loading or pulling them."""
@@ -88,12 +92,51 @@ class Ollama:
                           "quantization":details.get("quantization_level")}
         return [models[name] for name in sorted(models,key=str.casefold)]
 
-    def generate(self, prompt, schema=None, *, phase="Generating"):
+    def inspect_model(self,name=None):
+        name=name or self.model
+        endpoint=self.url.rsplit("/",1)[0]+"/show"
+        try:
+            with requests.post(endpoint,json={"model":name},timeout=(4,10)) as response:
+                response.raise_for_status()
+                info=model_metadata(response.json())
+        except (requests.RequestException,ValueError) as exc:
+            raise GenerationError("Could not inspect Ollama model: "+str(exc)) from exc
+        self.capabilities[name]=info
+        return info
+
+    def running_models(self):
+        endpoint=self.url.rsplit("/",1)[0]+"/ps"
+        try:
+            with requests.get(endpoint,timeout=(4,8)) as response:
+                response.raise_for_status()
+                return loaded_models(response.json())
+        except (requests.RequestException,ValueError) as exc:
+            raise GenerationError("Could not read loaded Ollama models: "+str(exc)) from exc
+
+    def set_reviewer(self,name):
+        if name is None:
+            self.reviewer=None
+            return
+        names=[m["name"] for m in self.list_models()]
+        chosen=name if name in names else name+":latest" if name+":latest" in names else None
+        if chosen is None:
+            raise GenerationError("Reviewer must be an installed local Ollama model.")
+        info=self.inspect_model(chosen)
+        if info["remote"] or (info["capabilities"] and "completion" not in info["capabilities"]):
+            raise GenerationError("Reviewer must support local text generation.")
+        self.reviewer=chosen
+
+    def generate(self, prompt, schema=None, *, phase="Generating", model=None):
         check_cancelled()
+        selected=model or self.model
+        info=self.capabilities.get(selected,{})
+        if info.get("remote") or (info.get("capabilities") and "completion" not in info["capabilities"]):
+            raise GenerationError("Selected model does not support local text generation.")
+        context=effective_context(self.context,info)
         payload = {
-            "model": self.model, "system": SYSTEM, "prompt": prompt,
+            "model": selected, "system": SYSTEM, "prompt": prompt,
             "stream": False,
-            "options": {"temperature": 0.2, "num_ctx": self.context,
+            "options": {"temperature": 0.2, "num_ctx": context,
                         "num_predict": self.tokens},
         }
         if schema is not None:
@@ -102,10 +145,10 @@ class Ollama:
             payload["options"]["temperature"] = 0
         # Conservative estimate, not an exact tokenizer. Never silently truncate source.
         estimated = (len((SYSTEM + payload["prompt"]).encode("utf-8")) + 1) // 2
-        if estimated + 1024 >= self.context:
+        if estimated + 1024 >= context:
             raise OutputTruncated("Prompt exceeds the conservative context budget.")
-        payload["options"]["num_predict"] = min(self.tokens, self.context - estimated - 512)
-        with Activity(phase) as progress:
+        payload["options"]["num_predict"] = min(self.tokens, context - estimated - 512)
+        with Activity(phase, model=selected) as progress:
             try:
                 if progress.enabled:
                     payload["stream"] = True
@@ -123,19 +166,19 @@ class Ollama:
             except (requests.RequestException, ValueError) as exc:
                 raise GenerationError(
                     f"Ollama request failed: {exc}. Check the server and run "
-                    f"'ollama pull {self.model}' if the model is missing."
+                    f"'ollama pull {selected}' if the model is missing."
                 ) from exc
             check_cancelled()
             if not isinstance(data, dict) or data.get("error"):
                 raise GenerationError(f"Invalid Ollama response: {data}")
-            self.metrics.append({k:data[k] for k in ("prompt_eval_count","eval_count","total_duration","load_duration")
-                                 if type(data.get(k)) is int and data[k]>=0})
+            record=generation_metrics(data,selected,context)
+            self.metrics.append(record)
             if data.get("done") is not True or data.get("done_reason") == "length":
                 raise OutputTruncated("Incomplete model output; the unit may need to be split.")
             answer = data.get("response")
             if not isinstance(answer, str) or not answer.strip():
                 raise GenerationError("Ollama returned no usable answer.")
-            progress.complete(data)
+            progress.complete(data, telemetry(record))
             # Thinking is used only as a live activity signal, never printed or saved.
             return answer.strip()
 
@@ -492,11 +535,11 @@ def reviewed_unit(ai, prompt, prefix, known_labels):
             "be justified, say so in the document. Preserve the requested scope and rigor. "
             "Return the complete corrected LaTeX body, not review notes.\nDRAFT:\n" + draft
         )
-        candidate = ai.generate(review, phase="Reviewing proofs and calculations")
+        candidate = review_generate(ai,review,phase="Reviewing proofs and calculations")
     if mode=="deep":
         # A second review sees only the latest candidate, not an ever-growing
         # chain of drafts. It is still model-assisted, not formal verification.
-        candidate=ai.generate(
+        candidate=review_generate(ai,
             prompt+"\nConduct a second, proof-focused review of the latest candidate. "
             "Check theorem hypotheses, quantifiers, domain restrictions, logical implications, "
             "counterexamples and unsupported inferences. Correct warranted issues, preserve "
@@ -876,6 +919,7 @@ def checkpoint_path(ai, request, directory):
     identity = json.dumps({
         "version": CHECKPOINT_VERSION, "request": request, "model": ai.model,
         "effort_policy": POLICY_VERSION, "effort_preference": PREFERENCE.get(),
+        "reviewer": reviewer_name(ai),
         **({"page_policy": 1} if requested_pages(request) else {}),
         "host": ai.url, "context": ai.context, "tokens": ai.tokens,
         "output": str(directory.resolve()),
@@ -978,6 +1022,8 @@ def main(argv=None):
     parser.add_argument("request", nargs="*", help="Mathematical request (or enter it interactively).")
     parser.add_argument("-f", "--file", type=Path, help="Existing .tex file to revise.")
     parser.add_argument("--in-place", action="store_true", help="Replace the referenced file instead of making a revised copy.")
+    parser.add_argument("--reviewer", help="Installed local model for separate review passes.")
+    parser.add_argument("--context", type=validate_context, default=16384, help="Requested context tokens (2048–131072).")
     parser.add_argument("--mode", choices=MODES, default="auto", help="Document generation effort (default: auto).")
     parser.add_argument("--no-project", action="store_true", help="Ignore local TEXMATICA.md preferences for this invocation.")
     parser.add_argument("--model", help="Use a specific installed Ollama model for this invocation.")
@@ -986,9 +1032,11 @@ def main(argv=None):
     try:
         explicit_model = args.model or os.getenv("TEXMATICA_MODEL") or os.getenv("TUTORIAL_MODEL")
         host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-        ai = Ollama(explicit_model or "gemma4:latest", host)
+        ai = Ollama(explicit_model or "gemma4:latest", host, context=args.context)
         if not explicit_model:
             ai.model = load_model_preference(Path.cwd(), ai.url) or ai.model
+        if args.reviewer:
+            ai.set_reviewer(args.reviewer)
         if args.resume_session and (args.request or args.file or args.in_place or not sys.stdin.isatty()):
             raise GenerationError("--continue requires an interactive terminal without other arguments.")
         if not args.request and not args.file and not args.in_place and sys.stdin.isatty():

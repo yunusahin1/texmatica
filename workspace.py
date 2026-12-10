@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 from locks import exclusive
 from effort import MODES, DESCRIPTIONS, preference_scope
+from model_management import model_report, stats_report, validate_context, reviewer_name
 from retrieval import retrieve, context_budget, MAX_FILES
 from project_context import FILENAME, read_project, initialize, enabled_by_default, with_project
 from texcheck import publish_pdf
@@ -33,6 +34,10 @@ Workspace commands:
   /open PATH        Set the active .tex file without modifying it
   /view [PATH]      Open a generated PDF or TeX file in your desktop viewer
   /model [NAME]     Choose or switch to an installed Ollama model
+  /model info      Inspect current model capabilities and context
+  /reviewer [NAME] Select a separate review model (off disables)
+  /context [N]     Inspect or configure context tokens
+  /stats           Measured token speed and loaded-model memory
   /mode [NAME]      Auto, fast, standard, deep or long document generation
   /project         Inspect local writing preferences
   /project init    Create TEXMATICA.md without overwriting existing rules
@@ -209,6 +214,7 @@ class Workspace:
     def status(self):
         message("Model: "+terminal_text(self.ai.model))
         message("Generation mode: "+self.mode)
+        message("Reviewer: "+(reviewer_name(self.ai) or "same as author"))
         message("Workspace: "+terminal_text(self.root))
         message("Active file: "+(terminal_text(self.active) if self.active else "(none)"))
         message(f"Recent requests: {len(self.history)}")
@@ -343,6 +349,15 @@ class Workspace:
             return
         if selected not in names:
             raise SessionError("Selected model is not installed locally.")
+        # Metadata is optional on older Ollama servers. Do not block a valid
+        # installed model solely because its capability endpoint is unavailable.
+        try:
+            info=self.ai.inspect_model(selected)
+        except self.errors as exc:
+            message("Model capabilities unavailable: "+terminal_text(exc),"yellow")
+            info=None
+        if isinstance(info,dict) and (info.get("remote") or (info.get("capabilities") and "completion" not in info["capabilities"])):
+            raise SessionError("Choose a local text-generation model, not an embedding-only or remote model.")
         self.write(self.root/MODEL_PREFERENCE,json.dumps({"host":self.ai.url,"model":selected},ensure_ascii=False))
         self.ai.model=selected
         # Metrics and generation checkpoints remain model-specific.
@@ -384,7 +399,26 @@ class Workspace:
                 raise SessionError("No active document. Use /files or /open PATH.")
             open_document(path)
         elif command=="/model":
-            self.select_model(arg)
+            if arg=="info":
+                message(model_report(self.ai,self.ai.model))
+            else:
+                self.select_model(arg)
+        elif command=="/reviewer":
+            if arg=="off":
+                self.ai.set_reviewer(None)
+                message("Reviewer: same as author")
+            elif arg:
+                self.ai.set_reviewer(arg)
+                message("Reviewer: "+str(self.ai.reviewer)+" · used for model review passes")
+            else:
+                names=[m["name"] for m in self.ai.list_models()]
+                message("Reviewer: "+(reviewer_name(self.ai) or "same as author")+"\nInstalled models:\n"+"\n".join("  "+n for n in names)+"\nUse /reviewer NAME or /reviewer off.")
+        elif command=="/context":
+            if arg:
+                self.ai.context=validate_context(arg)
+            message(f"Requested context: {self.ai.context:,} tokens. Model-reported limits are applied when known.")
+        elif command=="/stats":
+            message(stats_report(self.ai))
         elif command=="/mode":
             if not arg:
                 message("Generation mode: "+self.mode+"\n"+"\n".join(f"  {name}: {DESCRIPTIONS[name]}" for name in MODES))
