@@ -7,7 +7,8 @@ import tempfile
 from pathlib import Path
 
 import requests
-from revision import revise_document, parse_reference, RevisionError
+from revision import revise_document, parse_reference, RevisionError, check_references
+from texcheck import available as compiler_available, compile_source, error_unit, CompileError
 from symbolic import CHECK_SCHEMA, EXTRACTION_PROMPT, CheckError, check_claims
 from ledger import (ENTRY_SCHEMA, LedgerError, extract_entries, extraction_prompt,
                     relevant_memory, audit_document)
@@ -413,12 +414,14 @@ def assemble(plan, bodies):
         preamble += r"\tableofcontents" + "\n"
     parts = []
     previous = None
-    for (i, j, leaf), body in zip(units(plan), bodies):
+    for index, ((i, j, leaf), body) in enumerate(zip(units(plan), bodies), 1):
         if i != previous:
             parts.append(heading + "{" + escape_text(plan["sections"][i]["title"]) + "}")
         if j is not None:
             parts.append(subheading + "{" + escape_text(leaf["title"]) + "}")
+        parts.append(f"% tutorial-unit {index}")
         parts.append(body)
+        parts.append("% tutorial-end-unit")
         previous = i
     return preamble + "\n\n".join(parts) + "\n" + r"\end{document}" + "\n"
 
@@ -437,6 +440,44 @@ def atomic_write(path, text):
     finally:
         temp.unlink(missing_ok=True)
 
+
+def compiler_review(ai, request, plan, bodies):
+    """Optional isolated compiler validation and bounded source-local repair."""
+    if not compiler_available():
+        return bodies, ["Isolated compiler not available; LaTeX was structurally checked only."]
+    print("Checking LaTeX in an isolated compiler...", flush=True)
+    bodies = list(bodies)
+    for attempt in range(3):
+        source = assemble(plan, bodies)
+        try:
+            outcome = compile_source(source)
+        except CompileError as exc:
+            return bodies, ["Isolated compilation unavailable: " + str(exc)]
+        if outcome["ok"]:
+            return bodies, []
+        index = error_unit(source, outcome["log"])
+        if attempt == 2 or index is None:
+            return bodies, ["LaTeX compiler did not pass: " + outcome["log"][-600:]]
+        # Revise only the offending unit; retain labels referenced by other units.
+        other_labels = [label for j,b in enumerate(bodies) if j != index
+                        for label in LABEL.findall(b)]
+        prompt = section_prompt(request, plan, index, context_memory(bodies[:index], other_labels))
+        prompt += ("\nRepair ONLY the compiler error in the following existing unit. "
+                   "Preserve its mathematical content and all referenced labels. "
+                   "Compiler diagnostic:\n" + outcome["log"][-2000:] + "\nExisting unit:\n" + bodies[index])
+        try:
+            candidate, _ = reviewed_unit(ai, prompt, f"s{index+1}:", other_labels)
+            revised = list(bodies)
+            revised[index] = candidate
+            check_references("\n".join(revised))
+            bodies = revised
+        except (GenerationError, RevisionError) as exc:
+            return bodies, ["Compiler repair incomplete: " + str(exc)]
+    return bodies, ["LaTeX compilation did not pass."]
+
+def compiler_comments(warnings):
+    return "".join("% LaTeX validation: " + " ".join(w.split()).replace("^","") + "\n"
+                   for w in warnings)
 
 CHECKPOINT_VERSION = 5
 
@@ -495,6 +536,18 @@ def generate_document(ai, request, directory=Path("documents")):
         entries.extend(new_entries)
         saved_ledger.append(new_entries)
         atomic_write(checkpoint, json.dumps({"plan": plan, "bodies": bodies, "ledger": saved_ledger}, ensure_ascii=False))
+    previous_bodies = bodies
+    bodies, compile_warnings = compiler_review(ai, request, plan, bodies)
+    if bodies != previous_bodies:
+        # The compiler repair may alter math; audit the actual revised content.
+        entries = []
+        for index, body in enumerate(bodies):
+            try:
+                entries.extend(collect_ledger(ai, body, index + 1))
+            except (GenerationError, ValueError):
+                compile_warnings.append(f"Consistency ledger incomplete after repair of unit {index+1}.")
+    for warning in compile_warnings:
+        print("Warning: " + warning, flush=True)
     issues = final_audit(ai, entries, plan)
     if issues:
         print(f"Warning: {len(issues)} potential consistency issue(s); see comments in the LaTeX source.", flush=True)
@@ -502,7 +555,7 @@ def generate_document(ai, request, directory=Path("documents")):
     slug = re.sub(r"[^a-z0-9]+", "-", plan["title"].lower()).strip("-")[:64] or "mathematics"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     path = directory / f"{slug}-{stamp}.tex"
-    atomic_write(path, audit_comments(issues) + assemble(plan, bodies))
+    atomic_write(path, audit_comments(issues) + compiler_comments(compile_warnings) + assemble(plan, bodies))
     checkpoint.unlink(missing_ok=True)
     return path
 

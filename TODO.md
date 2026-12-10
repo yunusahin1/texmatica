@@ -21,13 +21,15 @@
 - [x] Unit tests for hierarchy, review/repair, interruption/resume and unchanged CLI.
 - [ ] Run live Gemma 4 smoke tests on short problems, homework and long-form books; record exact model, runtime, memory and output.
 - [ ] Handle truncated responses by splitting units automatically and cap total prompt budgets.
-- [ ] Isolated TeX compiler validation and repair loop (no host execution, no external access). Test actual compilation with representative documents.
+- [x] Optional isolated Docker compiler for creation, no network or host mounts, bounded source-local compiler repair and visible failure warnings.
+- [ ] Validate actual compilation with representative generated documents and integrate compiler-assisted revision repair.
 - [ ] Evaluate mathematical correctness against a curated set of known solutions and proofs.
 
 ## P1 — Mathematical rigor
 
 - [x] Add independent exact rational polynomial checks for identities, derivatives, antiderivatives, definite integrals, evaluations and candidate roots; structured extraction, no eval, repair and recheck on failure.
-- [ ] Measure extraction coverage and fidelity against known answers; extend to rational functions, systems, matrices and other supported expressions.
+- [x] Extend exact checks to rational-function identities/derivatives, small matrix products, determinants, candidate linear solutions and inverses.
+- [ ] Measure extraction coverage and fidelity against known answers; extend to other expression classes where justified.
 - [x] Add grounded definitions/theorems/assumptions/notation ledger, relevant prior-unit retrieval, checkpoint persistence, and bounded cross-unit consistency audit with visible warnings.
 - [ ] Improve audit coverage beyond overlapping subject-sorted batches; add targeted cross-unit repair and revalidation when contradictions are flagged.
 - [ ] Detect missing homework questions and unresolved proof obligations; explicitly mark unverifiable results.

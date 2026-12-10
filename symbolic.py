@@ -4,7 +4,12 @@ from fractions import Fraction
 
 MAX_DEGREE = 24
 MAX_CLAIMS = 16
-OPERATIONS = ["identity", "derivative", "antiderivative", "definite_integral", "value", "root"]
+OPERATIONS = ["identity", "derivative", "antiderivative", "definite_integral", "value", "root",
+              "rational_identity", "rational_derivative", "matrix_product",
+              "determinant", "linear_solution", "matrix_inverse"]
+MATRIX = {"type": "array", "minItems": 1, "maxItems": 8,
+          "items": {"type": "array", "minItems": 1, "maxItems": 8,
+                    "items": {"type": "string"}}}
 COEFFICIENTS = {"type": "array", "minItems": 1, "maxItems": MAX_DEGREE + 1,
                 "items": {"type": "string"}}
 CHECK_SCHEMA = {
@@ -17,6 +22,8 @@ CHECK_SCHEMA = {
                 "evidence": {"type": "string"}, "p": COEFFICIENTS,
                 "q": COEFFICIENTS, "a": {"type": "string"},
                 "b": {"type": "string"}, "result": {"type": "string"},
+                "den_p": COEFFICIENTS, "den_q": COEFFICIENTS,
+                "matrix_a": MATRIX, "matrix_b": MATRIX, "matrix_c": MATRIX,
             }}}}
 }
 
@@ -51,11 +58,89 @@ def evaluate(p, x):
         result = result * x + coefficient
     return result
 
+def multiply(p, q):
+    result = [Fraction(0)] * (len(p) + len(q) - 1)
+    for i, a in enumerate(p):
+        for j, b in enumerate(q):
+            result[i+j] += a*b
+    return trim(tuple(result))
+
+def subtract(p, q):
+    result = [Fraction(0)] * max(len(p), len(q))
+    for i, a in enumerate(p):
+        result[i] += a
+    for i, b in enumerate(q):
+        result[i] -= b
+    return trim(tuple(result))
+
+def matrix(raw):
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 8:
+        raise CheckError("Expected a matrix with 1 to 8 rows.")
+    if not all(isinstance(row, list) and 1 <= len(row) <= 8 for row in raw):
+        raise CheckError("Invalid matrix row.")
+    if any(len(row) != len(raw[0]) for row in raw):
+        raise CheckError("Ragged matrix.")
+    return tuple(tuple(map(rational, row)) for row in raw)
+
+def matmul(a, b):
+    if len(a[0]) != len(b):
+        raise CheckError("Incompatible matrix shapes.")
+    return tuple(tuple(sum(x*y for x,y in zip(row, column))
+                       for column in zip(*b)) for row in a)
+
+def determinant(a):
+    n = len(a)
+    if len(a[0]) != n:
+        raise CheckError("Determinant requires a square matrix.")
+    rows = [list(row) for row in a]
+    det = Fraction(1)
+    for k in range(n):
+        pivot = next((i for i in range(k,n) if rows[i][k]), None)
+        if pivot is None:
+            return Fraction(0)
+        if pivot != k:
+            rows[k], rows[pivot] = rows[pivot], rows[k]
+            det = -det
+        value = rows[k][k]
+        det *= value
+        for i in range(k+1,n):
+            factor = rows[i][k] / value
+            for j in range(k+1,n):
+                rows[i][j] -= factor * rows[k][j]
+            rows[i][k] = Fraction(0)
+    return det
+
+def verify_extended(claim, op):
+    if op.startswith("rational_"):
+        p,q = polynomial(claim.get("p")), polynomial(claim.get("q"))
+        d,e = polynomial(claim.get("den_p")), polynomial(claim.get("den_q"))
+        if not any(d) or not any(e):
+            raise CheckError("Zero rational denominator.")
+        if op == "rational_identity":
+            return multiply(p,e) == multiply(q,d)
+        numerator = subtract(multiply(derivative(p),d), multiply(p,derivative(d)))
+        return multiply(numerator,e) == multiply(q,multiply(d,d))
+    a = matrix(claim.get("matrix_a"))
+    if op == "determinant":
+        return determinant(a) == rational(claim.get("result"))
+    b = matrix(claim.get("matrix_b"))
+    if op == "matrix_inverse":
+        if len(a) != len(a[0]) or len(b) != len(a) or len(b[0]) != len(a):
+            return False
+        identity = tuple(tuple(Fraction(i==j) for j in range(len(a))) for i in range(len(a)))
+        return matmul(a,b) == identity
+    c = matrix(claim.get("matrix_c"))
+    if op == "linear_solution" and (len(b[0]) != 1 or len(c[0]) != 1):
+        raise CheckError("A candidate solution and right-hand side must be column vectors.")
+    return matmul(a,b) == c
+
 def verify_claim(claim):
     """Return True only if the supplied mathematical representation checks out."""
     if not isinstance(claim, dict) or claim.get("operation") not in OPERATIONS:
         raise CheckError("Unsupported calculation.")
     op = claim["operation"]
+    if op in OPERATIONS[6:]:
+        return verify_extended(claim, op)
     p = polynomial(claim.get("p"))
     if op in ("identity", "derivative", "antiderivative"):
         q = polynomial(claim.get("q"))
@@ -93,7 +178,7 @@ def check_claims(body, extracted):
     return failures
 
 EXTRACTION_PROMPT = """
-Extract explicit, checkable univariate polynomial calculations from the LaTeX
+Extract explicit, checkable polynomial, rational-function and matrix calculations from the LaTeX
 below. Do NOT solve, correct or invent claims. Copy an exact substring of the
 body as evidence for each claim. If there are no supported calculations, return
 an empty claims array. Include up to 16 claims, prioritizing final answers.
@@ -106,7 +191,13 @@ Only extract calculations that can be faithfully expressed this way:
 - definite_integral: p integrand, a lower bound, b upper bound, result claimed value.
 - value: p polynomial, a argument, result claimed value.
 - root: p is equation moved to zero, a is one claimed root (not completeness).
-For unused fields use q=[\"0\"] and scalar fields \"0\". Do not extract symbolic
+- rational_identity: p/den_p equals q/den_q on the common domain; include both denominators.
+- rational_derivative: p/den_p is the function, q/den_q the claimed derivative.
+- matrix_product: matrix_a times matrix_b equals matrix_c.
+- determinant: matrix_a is square; result is the claimed determinant.
+- linear_solution: matrix_a is A, matrix_b is candidate column x, matrix_c is column b in Ax=b (not uniqueness).
+- matrix_inverse: matrix_b is claimed inverse of square matrix_a.
+Use rectangular arrays of rational strings, at most 8 by 8. For unused fields use p=q=[\"0\"] and scalar fields \"0\". Omit unused optional matrix/denominator fields. Do not extract symbolic
 parameters, transcendental functions, approximate numbers, multivariate
 expressions or general theorem claims. Do not silently correct wrong answers.
 LATEX BODY:

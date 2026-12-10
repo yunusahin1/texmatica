@@ -92,6 +92,24 @@ body syntax, not multi-file projects, oversized sections, or preamble redesign.
 Selection and review are model-based; verify edits and compile trusted source
 yourself. It is not a TeX compiler.
 
+## Optional isolated LaTeX validation
+
+If Docker is installed, build the local compiler image once:
+
+    docker build -f docker/Dockerfile -t tutorial-cli-tex:local .
+
+Creation automatically detects this image and compiles generated TeX in an
+unprivileged, network-disabled, resource-limited container with no host mounts.
+It attempts to repair identifiable section-level compiler errors; otherwise it
+keeps the .tex and prints/comments a warning. No PDF is retained. Without the
+image, structural checks still run and the CLI prints a validation warning.
+Docker isolation is not a formal security guarantee. Never compile unknown TeX
+on the host; use a dedicated VM for higher-risk sources.
+
+Exact checks also cover rational identities/derivatives on their common domain,
+small rational matrix products, determinants, candidate linear-system solutions
+and inverses. They verify extracted representations, not general proofs.
+
 ## Development
 
     python -m pip install -e .
