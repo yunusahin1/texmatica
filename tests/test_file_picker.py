@@ -97,6 +97,20 @@ class FilePickerTests(unittest.TestCase):
                 self.assertEqual(selected,path)
             run.assert_not_called()
 
+    @patch("file_picker.windows_to_wsl")
+    @patch("file_picker.powershell_executable",return_value="powershell.exe")
+    @patch("file_picker.subprocess.run",return_value=Mock(returncode=0,stdout=b"%PDF-1.7",stderr=b""))
+    def test_mapped_cache_file_preserves_selected_pdf_extension(self,run,executable,mapping):
+        with tempfile.TemporaryDirectory() as directory:
+            cached=Path(directory)/"cache-file"
+            cached.write_bytes(b"%PDF-1.7")
+            mapping.return_value=cached
+            with local_windows_document(r"G:\My Drive\Homework.PDF") as selected:
+                self.assertEqual(selected.name,"Homework.PDF")
+                self.assertEqual(selected.read_bytes(),cached.read_bytes())
+            run.assert_called_once()
+            self.assertFalse(selected.exists())
+
     @patch("file_picker.windows_to_wsl",side_effect=ValueError("not mounted"))
     @patch("file_picker.powershell_executable",return_value="powershell.exe")
     @patch("file_picker.subprocess.run",return_value=Mock(returncode=1,stdout=b"partial",stderr=b"Access denied"))
