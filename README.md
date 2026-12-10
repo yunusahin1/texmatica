@@ -38,10 +38,17 @@ For multiline requests, use standard input:
 You can also run python main.py instead of tutorial.
 
 The program decides the document type, language, level and structure automatically.
-It plans the document, writes the sections and saves one standalone .tex file
-in documents/. No other output files are generated. Review the mathematics and
-LaTeX before use; the model can make mistakes. Open the .tex file in your
-preferred LaTeX editor or Overleaf to compile it.
+It automatically plans chapters and subsections, drafts and reviews each unit,
+checks basic LaTeX structure and saves one standalone .tex file in documents/.
+The review uses Gemma 4, not a formal proof checker or a LaTeX compiler.
+Review the mathematics and TeX before use. Compile only trusted TeX in an
+appropriate environment.
+
+Interrupted runs keep hidden local checkpoints in .tutorial-cache/ (including
+planned and reviewed content). Repeat the identical request with the same model
+and settings to continue automatically. Successful runs remove their checkpoint.
+Avoid running the same request concurrently; delete its checkpoint to start fresh.
+See TODO.md for the quality and reliability roadmap.
 
 The default model is gemma4:latest. To use another locally installed Gemma 4
 variant, set the TUTORIAL_MODEL environment variable. OLLAMA_HOST can override
