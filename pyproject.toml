@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tutorial-cli"
-version = "0.12.0"
+version = "0.13.0"
 description = "Generate mathematics LaTeX documents with Gemma 4."
 requires-python = ">=3.9"
-dependencies = ["requests>=2.31"]
+dependencies = ["requests>=2.31", "rich>=13.7,<15", "prompt-toolkit>=3.0.43,<4"]
 
 [project.scripts]
 tutorial = "main:main"
 
 [tool.setuptools]
-py-modules = ["main", "symbolic", "ledger", "revision", "texcheck", "locks", "quality", "workspace"]
+py-modules = ["main", "symbolic", "ledger", "revision", "texcheck", "locks", "quality", "workspace", "terminal_ui"]

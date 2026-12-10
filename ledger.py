@@ -147,7 +147,7 @@ def audit_document(ai, entries, notation):
     for batch in audit_batches(entries):
         if len({entry["unit"] for entry in batch}) < 2:
             continue
-        raw = json.loads(ai.generate(audit_prompt(batch, notation), AUDIT_SCHEMA))
+        raw = json.loads(ai.generate(audit_prompt(batch, notation), AUDIT_SCHEMA, phase="Auditing cross-section consistency"))
         for issue in validate_audit(raw, batch):
             key = tuple(sorted([issue["left"], issue["right"]]))
             if key not in seen:

@@ -16,7 +16,7 @@ def homework_coverage(ai, request, bodies):
     raw = json.loads(ai.generate(
         "Extract every distinct mathematical question or requested task, including subparts, "
         "as exact contiguous excerpts from the user's request. Do not solve or invent tasks. "
-        "Return at most 40 tasks.\nREQUEST:\n" + request, TASK_SCHEMA))
+        "Return at most 40 tasks.\nREQUEST:\n" + request, TASK_SCHEMA, phase="Identifying homework tasks"))
     tasks = raw.get("tasks") if isinstance(raw,dict) else None
     if (not isinstance(tasks,list) or not 1 <= len(tasks) <= 40
             or any(not isinstance(t,str) or not t.strip() or len(t)>1000 or t not in request for t in tasks)):

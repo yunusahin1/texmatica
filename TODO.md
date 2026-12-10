@@ -10,7 +10,8 @@
 ## P0 — Reliability and quality
 
 - [x] Persistent interactive math workspace with natural-language create/revise/answer routing, explicit @file references, active document context, version diffs, non-destructive undo and session resume.
-- [ ] Improve interactive document retrieval beyond the first source excerpt; add terminal completion and richer progress display.
+- [x] Rich terminal interface, prompt history and local file/command completion, live Ollama streaming with genuine thinking/generating activity, elapsed time and model token statistics.
+- [ ] Improve interactive document retrieval beyond the first source excerpt; evaluate terminal UX with live Gemma 4.
 
 - [x] Revise an existing standalone .tex file from a natural-language instruction; preserve unrelated blocks and original file by default; optional explicit in-place edit.
 - [x] Resume interrupted revisions automatically using source-content-bound checkpoints; re-audit the edited document and refresh generated consistency warnings.

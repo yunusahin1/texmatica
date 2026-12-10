@@ -8,7 +8,7 @@ from main import atomic_write, GenerationError
 class WorkspaceTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
-        self.root=Path(self.tmp.name)
+        self.root=Path(self.tmp.name).resolve()
         self.ai=Mock(model="gemma4")
         self.source=self.root/"first.tex"
         self.source.write_text("Original.",encoding="utf-8")

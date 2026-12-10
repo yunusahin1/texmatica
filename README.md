@@ -22,7 +22,7 @@ Start Ollama if it is not already running:
 
     tutorial
 
-Enter a request at the math> prompt. The interactive workspace stays open after
+Enter a request at the interactive prompt. The interactive workspace stays open after
 each operation. Follow up naturally: ask for revisions to the active document,
 create a new document, or ask a mathematical question without modifying files.
 Use @file.tex anywhere in a prompt to select a document; quote paths with spaces.
@@ -83,6 +83,15 @@ the default local Ollama address.
     math> /undo
     math> @documents/analysis.tex Explain the main theorem.
     math> /exit
+
+The terminal uses Rich and prompt-toolkit for a compact welcome panel, colored
+results, readable Markdown answers, editable input, command history and Tab
+completion of slash commands and local .tex references. The footer shows the
+active file. During model requests an animated elapsed-time indicator shows
+waiting, thinking (when Ollama actually sends thinking chunks), or generating
+with a live output-character count. Completed stages include timing and actual
+Ollama token counts when available. Raw model thinking is not displayed or saved.
+Non-terminal output stays plain. Set TUTORIAL_PLAIN=1 to disable the enhanced UI.
 
 Commands: /help, /files, /open PATH, /status, /diff, /undo, /resume,
 /new and /exit. /undo selects a previous copy; it does not delete or overwrite

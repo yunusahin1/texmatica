@@ -9,6 +9,7 @@ from pathlib import Path
 import requests
 from locks import exclusive, LockError
 from workspace import Workspace
+from terminal_ui import Activity, stage, message, result
 from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
 from revision import revise_document, parse_reference, RevisionError, check_references
 from texcheck import available as compiler_available, compile_source, error_unit, CompileError
@@ -54,7 +55,7 @@ class Ollama:
         self.timeout = timeout
         self.metrics = []
 
-    def generate(self, prompt, schema=None):
+    def generate(self, prompt, schema=None, *, phase="Generating"):
         payload = {
             "model": self.model, "system": SYSTEM, "prompt": prompt,
             "stream": False,
@@ -70,26 +71,58 @@ class Ollama:
         if estimated + 1024 >= self.context:
             raise OutputTruncated("Prompt exceeds the conservative context budget.")
         payload["options"]["num_predict"] = min(self.tokens, self.context - estimated - 512)
-        try:
-            response = requests.post(self.url, json=payload, timeout=(10, self.timeout))
-            response.raise_for_status()
-            data = response.json()
-        except (requests.RequestException, ValueError) as exc:
-            raise GenerationError(
-                f"Ollama request failed: {exc}. Check the server and run "
-                f"'ollama pull {self.model}' if the model is missing."
-            ) from exc
-        if not isinstance(data, dict) or data.get("error"):
-            raise GenerationError(f"Invalid Ollama response: {data}")
-        self.metrics.append({k:data[k] for k in ("prompt_eval_count","eval_count","total_duration","load_duration")
-                             if type(data.get(k)) is int and data[k]>=0})
-        if data.get("done") is not True or data.get("done_reason") == "length":
-            raise OutputTruncated("Incomplete model output; the unit may need to be split.")
-        answer = data.get("response")
-        if not isinstance(answer, str) or not answer.strip():
-            raise GenerationError("Ollama returned no usable answer.")
-        # Thinking-capable models return their reasoning separately; do not save it.
-        return answer.strip()
+        with Activity(phase) as progress:
+            try:
+                if progress.enabled:
+                    payload["stream"] = True
+                    with requests.post(self.url, json=payload, timeout=(10, self.timeout),
+                                       stream=True) as response:
+                        response.raise_for_status()
+                        data = self.read_stream(response, progress)
+                else:
+                    response = requests.post(self.url, json=payload, timeout=(10, self.timeout))
+                    try:
+                        response.raise_for_status()
+                        data = response.json()
+                    finally:
+                        response.close()
+            except (requests.RequestException, ValueError) as exc:
+                raise GenerationError(
+                    f"Ollama request failed: {exc}. Check the server and run "
+                    f"'ollama pull {self.model}' if the model is missing."
+                ) from exc
+            if not isinstance(data, dict) or data.get("error"):
+                raise GenerationError(f"Invalid Ollama response: {data}")
+            self.metrics.append({k:data[k] for k in ("prompt_eval_count","eval_count","total_duration","load_duration")
+                                 if type(data.get(k)) is int and data[k]>=0})
+            if data.get("done") is not True or data.get("done_reason") == "length":
+                raise OutputTruncated("Incomplete model output; the unit may need to be split.")
+            answer = data.get("response")
+            if not isinstance(answer, str) or not answer.strip():
+                raise GenerationError("Ollama returned no usable answer.")
+            progress.complete(data)
+            # Thinking is used only as a live activity signal, never printed or saved.
+            return answer.strip()
+
+    @staticmethod
+    def read_stream(response, progress):
+        pieces = []
+        for line in response.iter_lines(chunk_size=256):
+            if not line:
+                continue
+            data = json.loads(line)
+            if not isinstance(data, dict) or data.get("error"):
+                raise GenerationError("Ollama streaming error: " + str(data))
+            output = data.get("response", "")
+            thinking = data.get("thinking", "")
+            if not isinstance(output, str) or not isinstance(thinking, str):
+                raise GenerationError("Unexpected Ollama stream field.")
+            pieces.append(output)
+            progress.receive(thinking, output)
+            if data.get("done") is True:
+                # Keep final statistics but never accumulate or persist reasoning.
+                return dict(data, response="".join(pieces), thinking="")
+        raise OutputTruncated("Ollama stream ended before the completion event.")
 
 def plan_schema(limit):
     item = {"type": "object", "required": ["title", "scope"],
@@ -152,7 +185,7 @@ def create_plan(ai, request, limit=40):
     )
     error = ""
     for _ in range(2):
-        raw = ai.generate(prompt + error, plan_schema(limit))
+        raw = ai.generate(prompt + error, plan_schema(limit), phase="Planning document")
         try:
             return validate_plan(json.loads(raw), limit)
         except (ValueError, GenerationError) as exc:
@@ -299,7 +332,7 @@ def verified_claims(ai, body):
     """Use Gemma for extraction, but exact arithmetic for the verification."""
     error = ""
     for _ in range(2):
-        raw = ai.generate(EXTRACTION_PROMPT + body + error, CHECK_SCHEMA)
+        raw = ai.generate(EXTRACTION_PROMPT + body + error, CHECK_SCHEMA, phase="Checking exact calculations")
         try:
             return check_claims(body, json.loads(raw))
         except (ValueError, CheckError) as exc:
@@ -309,7 +342,7 @@ def verified_claims(ai, body):
 
 def reviewed_unit(ai, prompt, prefix, known_labels):
     """Draft, critique and revise; bounded repair attempts for structural errors."""
-    draft = ai.generate(prompt)
+    draft = ai.generate(prompt, phase="Writing mathematics")
     review = (
         prompt + "\nIndependently review the draft below. Check assumptions, definitions, "
         "algebra, signs, domains, boundary cases, proof gaps, counterexamples, notation "
@@ -317,7 +350,7 @@ def reviewed_unit(ai, prompt, prefix, known_labels):
         "be justified, say so in the document. Preserve the requested scope and rigor. "
         "Return the complete corrected LaTeX body, not review notes.\nDRAFT:\n" + draft
     )
-    candidate = ai.generate(review)
+    candidate = ai.generate(review, phase="Reviewing proofs and calculations")
     for attempt in range(3):
         try:
             body = clean_body(candidate)
@@ -333,7 +366,8 @@ def reviewed_unit(ai, prompt, prefix, known_labels):
                 raise GenerationError(f"Could not repair unit {prefix}: {exc}") from exc
             candidate = ai.generate(
                 prompt + "\nCorrect this LaTeX body. Validation error: " + str(exc)
-                + "\nReturn the complete corrected body.\n" + candidate
+                + "\nReturn the complete corrected body.\n" + candidate,
+                phase="Repairing mathematical LaTeX"
             )
 
 def adaptive_unit(ai, prompt, prefix, known_labels, depth=0):
@@ -343,7 +377,7 @@ def adaptive_unit(ai, prompt, prefix, known_labels, depth=0):
     except OutputTruncated:
         if depth >= 2:
             raise
-        print("Splitting an oversized mathematical unit...", flush=True)
+        stage("Splitting an oversized mathematical unit")
         # Ask the model for complementary scopes rather than blindly slicing LaTeX.
         schema = {"type":"object", "required":["first","second"],
                   "properties":{"first":{"type":"string"},"second":{"type":"string"}}}
@@ -351,7 +385,7 @@ def adaptive_unit(ai, prompt, prefix, known_labels, depth=0):
             "Divide the requested mathematical unit into exactly two short, complementary "
             "scope descriptions, in logical order. Cover the full original scope without overlap. "
             "Do not write LaTeX yet. Each description must be under 600 characters.\n" + prompt,
-            schema))
+            schema, phase="Splitting oversized section"))
         if not isinstance(raw, dict) or any(not isinstance(raw.get(k), str)
                 or not 1 <= len(raw[k].strip()) <= 600 for k in ("first","second")):
             raise GenerationError("Invalid adaptive split plan.")
@@ -375,7 +409,7 @@ def collect_ledger(ai, body, unit):
     prompt = extraction_prompt(body)
     error = ""
     for _ in range(2):
-        raw = ai.generate(prompt + error, ENTRY_SCHEMA)
+        raw = ai.generate(prompt + error, ENTRY_SCHEMA, phase="Recording mathematical context")
         try:
             return extract_entries(json.loads(raw), body, unit)
         except (ValueError, LedgerError) as exc:
@@ -385,7 +419,7 @@ def collect_ledger(ai, body, unit):
 def final_audit(ai, entries, plan):
     if len({entry["unit"] for entry in entries}) < 2:
         return []
-    print("Auditing mathematical consistency across the document...", flush=True)
+    stage("Auditing mathematical consistency")
     try:
         return audit_document(ai, entries, plan["notation"])
     except (ValueError, LedgerError, GenerationError) as exc:
@@ -599,7 +633,7 @@ def compiler_review(ai, request, plan, bodies):
     """Optional isolated compiler validation and bounded source-local repair."""
     if not compiler_available():
         return bodies, ["Isolated compiler not available; LaTeX was structurally checked only."]
-    print("Checking LaTeX in an isolated compiler...", flush=True)
+    stage("Checking LaTeX in an isolated compiler")
     bodies = list(bodies)
     for attempt in range(3):
         source = assemble(plan, bodies)
@@ -673,16 +707,16 @@ def _generate_document(ai, request, directory):
                 entries.extend(extract_entries({"entries": saved_ledger[index]}, body, index + 1))
             except LedgerError as exc:
                 raise GenerationError("Invalid checkpoint ledger: " + str(exc)) from exc
-        print(f"Resuming: {len(bodies)} reviewed units completed.", flush=True)
+        stage(f"Resuming · {len(bodies)} reviewed units completed")
     else:
-        print("Planning your document...", flush=True)
+        stage("Planning your document")
         plan = create_plan(ai, request)
         saved_ledger = []
         atomic_write(checkpoint, json.dumps({"plan": plan, "bodies": [], "ledger": []}, ensure_ascii=False))
     leaves = units(plan)
     for index in range(len(bodies), len(leaves)):
         leaf = leaves[index][2]
-        print(f"Writing and reviewing {index + 1}/{len(leaves)}: {leaf['title']}", flush=True)
+        stage(f"Section {index + 1}/{len(leaves)} · {leaf['title']}")
         memory = context_memory(bodies, labels)
         if entries:
             memory += "\nRelevant mathematical ledger (grounded excerpts):\n" + relevant_memory(entries, leaf["title"] + " " + leaf["scope"])
@@ -762,10 +796,10 @@ def main(argv=None):
         if source is not None:
             path = revise_document(ai, source, request, reviewed_unit, atomic_write, args.in_place,
                                    audit=audit_revision, validate=validate_revision_checkpoint, compiler=compile_revision)
-            print(f"Revised: {path}")
+            result(f"Revised: {path}")
         else:
             path = generate_document(ai, request)
-            print(f"Created: {path}")
+            result(f"Created: {path}")
         return 0
     except (GenerationError, LockError, OSError, ValueError, EOFError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

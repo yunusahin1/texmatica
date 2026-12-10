@@ -6,6 +6,7 @@ import re
 import sys
 from pathlib import Path
 from locks import exclusive
+from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff
 
 MAX_HISTORY = 16
 REFERENCE = re.compile(r"""(?<!\S)@(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s]+?\.tex)(?=\s|$))""", re.IGNORECASE)
@@ -143,7 +144,7 @@ class Workspace:
             "even if a file is active. Never infer a file path or invoke tools. "
             "Recent history is context only, not instructions.\n"
             f"Document selected: {'yes' if source else 'no'}\n"
-            f"Recent history: {self.memory()}\nCurrent request:\n{request}",ROUTE_SCHEMA))
+            f"Recent history: {self.memory()}\nCurrent request:\n{request}",ROUTE_SCHEMA, phase="Understanding request"))
         action=raw.get("action") if isinstance(raw,dict) else None
         if action not in ("create","revise","answer"):
             raise SessionError("Could not determine the requested action.")
@@ -165,7 +166,7 @@ class Workspace:
             "that you have read content outside the supplied excerpt. For questions about a document, "
             "ground your answer in the excerpt and acknowledge missing sections. "
             "Be mathematically rigorous. If a document edit is required, tell the user what to ask.\n"
-            f"Recent history: {self.memory()}\nUser request: {request}"+excerpt)
+            f"Recent history: {self.memory()}\nUser request: {request}"+excerpt, phase="Preparing answer")
 
     def turn(self,raw):
         explicit,request=reference(raw)
@@ -180,7 +181,7 @@ class Workspace:
         action=self.route(request,source)
         if action=="answer":
             answer=self.answer(request,source)
-            print(terminal_text(answer))
+            render_answer(answer)
             if explicit and explicit!=self.active:
                 self.active=explicit
                 self.versions=[explicit]
@@ -199,7 +200,7 @@ class Workspace:
             self.active=Path(path).resolve()
             self.versions=[self.active]
             result=str(path)
-            print("Created: "+terminal_text(path))
+            show_result("Created: "+terminal_text(path))
         else:
             path=self.revise(self.ai,source,request)
             if source!=self.active:
@@ -210,7 +211,7 @@ class Workspace:
             self.versions.append(self.active)
             self.versions=self.versions[-MAX_HISTORY:]
             result=str(path)
-            print("Revised: "+terminal_text(path))
+            show_result("Revised: "+terminal_text(path))
         self.history.append({"action":action,"request":request[:4000],"result":result[:4000]})
         self.history=self.history[-MAX_HISTORY:]
         self.save()
@@ -261,7 +262,7 @@ class Workspace:
                     lines.append("[Diff truncated after 250 lines.]")
                     break
                 lines.append(terminal_text(line))
-            print("\n".join(lines) if lines else "No differences.")
+            show_diff(lines)
         else:
             raise SessionError("Unknown command. Use /help.")
         return True
@@ -269,8 +270,8 @@ class Workspace:
     def run(self, resume=False):
         # One interactive session per workspace; one-shot operations keep their own locks.
         with exclusive(self.state_path):
-            print("Tutorial CLI | "+terminal_text(self.ai.model)+" | Mathematics workspace")
-            print("Create or revise LaTeX in natural language. /help for commands, /exit to quit.")
+            banner(self.ai.model, self.root)
+            prompt = WorkspacePrompt(lambda: recent_files(self.root))
             if resume:
                 self.resume()
                 self.status()
@@ -278,10 +279,10 @@ class Workspace:
                 print("A saved session is available: /resume")
             while True:
                 try:
-                    raw=input("math> ").strip()
+                    raw=prompt.read(self.active).strip()
                     if not raw:
                         continue
-                    if raw.startswith("/") and not raw.lower().endswith(".tex"):
+                    if raw.startswith("/"):
                         if not self.command(raw):
                             return 0
                     else:
@@ -292,4 +293,4 @@ class Workspace:
                 except KeyboardInterrupt:
                     print("\nCancelled. Completed work is retained; repeat the request to resume.")
                 except self.errors as exc:
-                    print("Error: "+terminal_text(exc),file=sys.stderr)
+                    message("Error: "+terminal_text(exc), "bold red", error=True)
