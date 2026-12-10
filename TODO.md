@@ -13,7 +13,8 @@
 - [x] Resume interrupted revisions automatically using source-content-bound checkpoints; re-audit the edited document and refresh generated consistency warnings.
 - [x] Split oversized revision blocks at safe paragraph boundaries; reject indivisible oversized paragraphs.
 - [x] Cross-platform advisory locks for matching generation checkpoints and referenced files.
-- [ ] Extend revision to preamble edits, multi-file projects and stale-checkpoint cleanup.
+- [x] Preamble/title/layout revision and bounded local literal body include flattening into a standalone revised copy.
+- [ ] Support arbitrary multi-file projects, external assets and stale-checkpoint cleanup where needed.
 
 - [x] Adaptive two-level planning: short solutions versus chapters and subsections.
 - [x] Shared notation guide, bounded recent-context memory and unique reference labels.

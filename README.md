@@ -89,8 +89,10 @@ comments are preserved. Matching requests and file revisions use OS advisory loc
 
 Revision currently supports standalone UTF-8 .tex files with standard LaTeX
 body syntax. Long sections are split at safe paragraph boundaries; individual
-oversized environments or paragraphs, multi-file projects, and preamble redesign
-are not yet supported.
+oversized environments or paragraphs are rejected. Title, layout and preamble
+edits are supported. Literal local body inputs/includes can be flattened into a
+separate standalone revised copy; external assets, preamble includes, dynamic
+include paths and in-place multi-file editing are not supported.
 Selection and review are model-based; verify edits and compile trusted source
 yourself. It is not a TeX compiler.
 
