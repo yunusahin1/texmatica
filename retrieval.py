@@ -116,8 +116,12 @@ def retrieve(paths,request,budget=3200,root=None):
     pools=[]
     notices=[]
     complete_request=bool(re.search(r"\b(?:all|every|entire|whole)\s+(?:the\s+)?(?:questions|problems|exercises|homework|assignment|document|worksheet)\b",request,re.I))
+    if re.search(r"\b(?:solve|solutions?\s+(?:for|to)|answer)\b.{0,60}\b(?:homework|assignment|worksheet)\b",request,re.I) and not re.search(r"\b(?:page|question|problem|exercise)\s*\d+\b",request,re.I):
+        complete_request=True
     for path in paths:
         extracted,limitations=extract_document(path)
+        if complete_request and any(note.startswith("Pages without extractable text:") for note in limitations):
+            raise ValueError("Some PDF pages have no readable text. OCR the missing pages before requesting a complete solution.")
         notices.extend(path.name+": "+note for note in limitations)
         items=[]
         for page,content in extracted:

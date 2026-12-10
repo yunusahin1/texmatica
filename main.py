@@ -1068,8 +1068,8 @@ def main(argv=None):
         if source is None and refs and refs[0].suffix.lower()==".tex" and not is_imported(refs[0],Path.cwd()):
             source=refs.pop(0)
         if source is not None:
-            source=checked_document(source)
             if source.suffix.lower()!=".tex" or is_imported(source,Path.cwd()):
+                source=checked_document(source)
                 if args.in_place:
                     raise GenerationError("Imported and non-TeX documents are read-only.")
                 refs.insert(0,source)

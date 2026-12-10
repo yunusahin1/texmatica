@@ -42,7 +42,7 @@ def explorer_rows(root, files):
     root=Path(root).resolve()
     rows=[]
     previous=()
-    for file in sorted({Path(f) for f in files},key=lambda p:p.as_posix().casefold()):
+    for file in sorted({(root/Path(f)).resolve() for f in files},key=lambda p:p.as_posix().casefold()):
         source=(root/file).resolve()
         if not source.is_file() or source.suffix.lower() not in SUFFIXES:
             continue

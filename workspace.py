@@ -233,7 +233,7 @@ class Workspace:
         message("Project defaults: "+("disabled" if not self.project_enabled else "available" if (self.root/FILENAME).is_file() else "not configured"))
 
     def select(self,path):
-        if is_imported(path,self.root) or Path(path).suffix.lower()!=".tex":
+        if is_imported(path,self.root) or Path(path).suffix.lower()!=".tex" or Path(path).resolve() in self.attachments:
             return self.attach(path)
         self.active=checked_path(path)
         self.versions=[self.active]
@@ -346,7 +346,9 @@ class Workspace:
         if action=="revise" and readonly:
             action="answer"
         if action=="answer":
-            paths=context_paths or ([source] if source else [])
+            paths=list(dict.fromkeys(([source] if source and not readonly and not explicit else [])+context_paths)) or ([source] if source else [])
+            if len(paths)>MAX_FILES:
+                raise SessionError("Select at most four sources including the active document; use explicit @references or /detach.")
             answer=self.answer(request,paths,enriched)
             render_answer(answer)
             if explicit and readonly:
