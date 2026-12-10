@@ -44,6 +44,11 @@ Gemma 4 extracts supported polynomial calculations for exact independent checks
 of identities, derivatives, antiderivatives, definite integrals, values and
 candidate roots. A failed check triggers correction and rechecking. Extraction
 may miss or mistranscribe claims; a root check does not prove completeness.
+Long documents also maintain a grounded ledger of definitions, notation,
+assumptions and theorem statements. Relevant earlier excerpts inform later
+sections. A bounded cross-section audit flags possible contradictions in the
+terminal and as comments at the top of the final .tex file. It is not an
+exhaustive consistency proof, and flagged issues require review.
 The review is not a formal proof checker or a LaTeX compiler.
 Review the mathematics and TeX before use. Compile only trusted TeX in an
 appropriate environment.

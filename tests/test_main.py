@@ -25,7 +25,7 @@ def fake_ai(responses):
 
 class MathDocumentTests(unittest.TestCase):
     def test_hierarchical_document_and_context(self):
-        ai = fake_ai([json.dumps(PLAN)] + [v for body in BODIES for v in (body, body, '{"claims": []}')])
+        ai = fake_ai([json.dumps(PLAN)] + [v for body in BODIES for v in (body, body, '{"claims": []}', '{"entries": []}')])
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "documents"
             path = main.generate_document(ai, "Write a book", directory)
@@ -38,22 +38,22 @@ class MathDocumentTests(unittest.TestCase):
             self.assertIn(r"\section{Examples}", source)
             self.assertIn(r"\title{Linear algebra \& proofs}", source)
             self.assertEqual(source.count(r"\end{document}"), 1)
-            self.assertEqual(ai.generate.call_count, 10)
-            self.assertIn("V is a vector space.", ai.generate.call_args_list[4].args[0])
-            self.assertIn("s1:space", ai.generate.call_args_list[4].args[0])
+            self.assertEqual(ai.generate.call_count, 13)
+            self.assertIn("V is a vector space.", ai.generate.call_args_list[5].args[0])
+            self.assertIn("s1:space", ai.generate.call_args_list[5].args[0])
             self.assertIn("Independently review", ai.generate.call_args_list[2].args[0])
 
     def test_automatic_resume(self):
-        ai = fake_ai([json.dumps(PLAN), BODIES[0], BODIES[0], '{"claims": []}', main.GenerationError("offline")])
+        ai = fake_ai([json.dumps(PLAN), BODIES[0], BODIES[0], '{"claims": []}', '{"entries": []}', main.GenerationError("offline")])
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "documents"
             with self.assertRaises(main.GenerationError):
                 main.generate_document(ai, "Write a book", directory)
             self.assertFalse(directory.exists())
             ai.generate.reset_mock(side_effect=True)
-            ai.generate.side_effect = [v for body in BODIES[1:] for v in (body, body, '{"claims": []}')]
+            ai.generate.side_effect = [v for body in BODIES[1:] for v in (body, body, '{"claims": []}', '{"entries": []}')]
             path = main.generate_document(ai, "Write a book", directory)
-            self.assertEqual(ai.generate.call_count, 6)
+            self.assertEqual(ai.generate.call_count, 8)
             self.assertIn(BODIES[0], path.read_text(encoding="utf-8"))
 
     def test_review_repair(self):

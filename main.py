@@ -8,6 +8,8 @@ from pathlib import Path
 
 import requests
 from symbolic import CHECK_SCHEMA, EXTRACTION_PROMPT, CheckError, check_claims
+from ledger import (ENTRY_SCHEMA, LedgerError, extract_entries, extraction_prompt,
+                    relevant_memory, audit_document)
 import argparse
 import sys
 from datetime import datetime
@@ -316,6 +318,40 @@ def context_memory(bodies, labels):
     recent = "\n\n".join(body[-1600:] for body in bodies[-3:])
     return "Known labels: " + ", ".join(labels[-150:]) + "\nRecent reviewed excerpts:\n" + recent
 
+def collect_ledger(ai, body, unit):
+    prompt = extraction_prompt(body)
+    error = ""
+    for _ in range(2):
+        raw = ai.generate(prompt + error, ENTRY_SCHEMA)
+        try:
+            return extract_entries(json.loads(raw), body, unit)
+        except (ValueError, LedgerError) as exc:
+            error = "\nCorrect the invalid ledger extraction: " + str(exc)
+    raise GenerationError("Could not extract a valid mathematical ledger." + error)
+
+def final_audit(ai, entries, plan):
+    if len({entry["unit"] for entry in entries}) < 2:
+        return []
+    print("Auditing mathematical consistency across the document...", flush=True)
+    try:
+        return audit_document(ai, entries, plan["notation"])
+    except (ValueError, LedgerError, GenerationError) as exc:
+        # Preserve the completed work, but make incomplete auditing visible.
+        return [{"units": [], "message": "Consistency audit incomplete: " + str(exc)}]
+
+def audit_comments(issues):
+    if not issues:
+        return ""
+    # TeX comments, not executable markup. Remove line breaks from model text.
+    lines = ["% Mathematical consistency review: potential issues; verify manually."]
+    for issue in issues:
+        units_text = ", ".join(map(str, issue["units"])) or "unknown"
+        message = " ".join(issue["message"].split())
+        # Strip TeX's ^^ escape notation, which can synthesize line breaks before comment parsing.
+        message = message.replace("^", "")
+        lines.append(f"% Units {units_text}: {message}")
+    return "\n".join(lines) + "\n"
+
 PREAMBLE = r"""
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
@@ -379,7 +415,7 @@ def atomic_write(path, text):
         temp.unlink(missing_ok=True)
 
 
-CHECKPOINT_VERSION = 4
+CHECKPOINT_VERSION = 5
 
 def checkpoint_path(ai, request, directory):
     identity = json.dumps({
@@ -397,36 +433,53 @@ def generate_document(ai, request, directory=Path("documents")):
         raise GenerationError("Enter a mathematical topic or request.")
     checkpoint = checkpoint_path(ai, request, directory)
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
-    bodies, labels = [], []
+    bodies, labels, entries = [], [], []
     if checkpoint.exists():
         saved = json.loads(checkpoint.read_text(encoding="utf-8"))
         plan = validate_plan(saved["plan"])
         bodies = saved["bodies"]
+        saved_ledger = saved.get("ledger")
+        if not isinstance(saved_ledger, list) or len(saved_ledger) != len(bodies):
+            raise GenerationError("Invalid checkpoint ledger.")
         if not isinstance(bodies, list) or len(bodies) > len(units(plan)):
             raise GenerationError("Invalid checkpoint. Remove " + str(checkpoint))
         for index, body in enumerate(bodies):
             if not isinstance(body, str):
                 raise GenerationError("Invalid checkpoint body.")
             labels.extend(lint_body(clean_body(body), f"s{index + 1}:", labels))
+            try:
+                entries.extend(extract_entries({"entries": saved_ledger[index]}, body, index + 1))
+            except LedgerError as exc:
+                raise GenerationError("Invalid checkpoint ledger: " + str(exc)) from exc
         print(f"Resuming: {len(bodies)} reviewed units completed.", flush=True)
     else:
         print("Planning your document...", flush=True)
         plan = create_plan(ai, request)
-        atomic_write(checkpoint, json.dumps({"plan": plan, "bodies": []}, ensure_ascii=False))
+        saved_ledger = []
+        atomic_write(checkpoint, json.dumps({"plan": plan, "bodies": [], "ledger": []}, ensure_ascii=False))
     leaves = units(plan)
     for index in range(len(bodies), len(leaves)):
         leaf = leaves[index][2]
         print(f"Writing and reviewing {index + 1}/{len(leaves)}: {leaf['title']}", flush=True)
-        prompt = section_prompt(request, plan, index, context_memory(bodies, labels))
+        memory = context_memory(bodies, labels)
+        if entries:
+            memory += "\nRelevant mathematical ledger (grounded excerpts):\n" + relevant_memory(entries, leaf["title"] + " " + leaf["scope"])
+        prompt = section_prompt(request, plan, index, memory)
         body, new_labels = reviewed_unit(ai, prompt, f"s{index + 1}:", labels)
+        new_entries = collect_ledger(ai, body, index + 1) if len(leaves) > 1 else []
         bodies.append(body)
         labels.extend(new_labels)
-        atomic_write(checkpoint, json.dumps({"plan": plan, "bodies": bodies}, ensure_ascii=False))
+        entries.extend(new_entries)
+        saved_ledger.append(new_entries)
+        atomic_write(checkpoint, json.dumps({"plan": plan, "bodies": bodies, "ledger": saved_ledger}, ensure_ascii=False))
+    issues = final_audit(ai, entries, plan)
+    if issues:
+        print(f"Warning: {len(issues)} potential consistency issue(s); see comments in the LaTeX source.", flush=True)
     directory.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-z0-9]+", "-", plan["title"].lower()).strip("-")[:64] or "mathematics"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     path = directory / f"{slug}-{stamp}.tex"
-    atomic_write(path, assemble(plan, bodies))
+    atomic_write(path, audit_comments(issues) + assemble(plan, bodies))
     checkpoint.unlink(missing_ok=True)
     return path
 
