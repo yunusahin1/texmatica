@@ -1,5 +1,6 @@
 """One-prompt mathematical LaTeX generator using local Gemma 4."""
 import json
+import hashlib
 import os
 import re
 import tempfile
@@ -72,49 +73,81 @@ class Ollama:
         return answer.strip()
 
 def plan_schema(limit):
+    item = {"type": "object", "required": ["title", "scope"],
+            "properties": {"title": {"type": "string"}, "scope": {"type": "string"}}}
+    chapter = {"type": "object", "required": ["title", "scope", "subsections"],
+               "properties": dict(item["properties"], subsections={
+                   "type": "array", "maxItems": 8, "items": item})}
     return {
-        "type": "object", "required": ["title", "kind", "sections"],
+        "type": "object", "required": ["title", "kind", "notation", "sections"],
         "properties": {
             "title": {"type": "string"},
             "kind": {"type": "string", "enum": KINDS},
+            "notation": {"type": "string"},
             "sections": {"type": "array", "minItems": 1, "maxItems": limit,
-                         "items": {"type": "object", "required": ["title", "scope"],
-                                   "properties": {"title": {"type": "string"},
-                                                  "scope": {"type": "string"}}}},
+                         "items": chapter},
         },
     }
 
-def validate_plan(plan, limit):
+def validate_plan(plan, limit=40):
     def valid_text(value):
         return isinstance(value, str) and bool(value.strip())
+    def valid_item(item):
+        return (isinstance(item, dict) and valid_text(item.get("title"))
+                and valid_text(item.get("scope")))
     if not isinstance(plan, dict) or not valid_text(plan.get("title")):
         raise GenerationError("The plan has no valid title.")
     if plan.get("kind") not in KINDS:
         raise GenerationError("The plan has an unsupported document type.")
+    if not isinstance(plan.get("notation"), str):
+        raise GenerationError("The plan is missing document-wide notation.")
     sections = plan.get("sections")
     if not isinstance(sections, list) or not 1 <= len(sections) <= limit:
         raise GenerationError("The plan has an invalid number of sections.")
-    if any(not isinstance(s, dict) or not valid_text(s.get("title"))
-           or not valid_text(s.get("scope")) for s in sections):
-        raise GenerationError("A planned section is missing its title or scope.")
+    count = 0
+    for section in sections:
+        if not valid_item(section):
+            raise GenerationError("A section is missing its title or scope.")
+        children = section.get("subsections")
+        if not isinstance(children, list) or len(children) > 8 or not all(map(valid_item, children)):
+            raise GenerationError("Invalid subsection plan.")
+        count += max(1, len(children))
+    if count > 120:
+        raise GenerationError("The plan exceeds 120 generation units.")
     return plan
 
 def create_plan(ai, request, limit=40):
     prompt = (
         f"Plan a mathematical document for this request:\n{request}\n"
-        "Infer document type, language, reader level and depth from the request.\n"
-        f"Choose at most {limit} sections (chapters for books). "
-        "Use fewer sections for short tasks. Cover every requested problem or topic. "
-        "Give each section a plain-text title (no LaTeX or Markdown) and a detailed scope. "
-        "Use a single section for a short question; use enough chapters for a requested textbook. "
-        "The document must not repeat content across sections.\n"
+        "Infer document type, language, reader level and depth. Cover every requested problem. "
+        "Give a shared notation guide: symbols, definitions, assumptions, conventions and language. "
+        "Choose one section and no subsections for a short question; for textbooks, create "
+        "chapters with several focused subsections. Each leaf must be small enough for one response. "
+        f"At most {limit} chapters/sections, 8 subsections each and 120 leaves total. "
+        "Titles must be plain text; scopes must describe precise mathematical content. "
+        "No repetition. Keep scopes and notation concise. "
         + json.dumps(GUIDANCE, ensure_ascii=False)
     )
-    try:
-        plan = json.loads(ai.generate(prompt, plan_schema(limit)))
-    except ValueError as exc:
-        raise GenerationError("The model did not return a valid JSON plan.") from exc
-    return validate_plan(plan, limit)
+    error = ""
+    for _ in range(2):
+        raw = ai.generate(prompt + error, plan_schema(limit))
+        try:
+            return validate_plan(json.loads(raw), limit)
+        except (ValueError, GenerationError) as exc:
+            error = "\nCorrect the invalid plan: " + str(exc)
+    raise GenerationError("Could not obtain a valid document plan." + error)
+
+def units(plan):
+    """Flatten the two-level plan into individually generated leaf units."""
+    result = []
+    for i, section in enumerate(plan["sections"]):
+        children = section["subsections"]
+        if children:
+            for j, child in enumerate(children):
+                result.append((i, j, child))
+        else:
+            result.append((i, None, section))
+    return result
 
 ESCAPES = {
     "\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "$": r"\$",
@@ -136,31 +169,135 @@ def clean_body(text):
         raise GenerationError("Section contains preamble or external-file commands.")
     return text
 
+# Structural lint is deliberately not a TeX interpreter or a security sandbox.
+# TeX source is never executed by this program.
+ENVIRONMENTS = set("""
+theorem lemma proposition corollary definition example remark exercise solution proof
+align align* aligned equation equation* gather gather* gathered multline multline*
+split cases matrix pmatrix bmatrix Bmatrix vmatrix Vmatrix smallmatrix array
+enumerate itemize description center flushleft flushright quote quotation
+tabular tabular* table figure abstract minipage
+""".split())
+TOKEN = re.compile(r"\\(?:begin|end)\s*\{[^{}]+\}|\\[A-Za-z@]+|\\[^A-Za-z@]|%[^\n]*|[{}]|\$+")
+REFERENCE = re.compile(r"\\(?:ref|eqref|pageref|autoref)\s*\{([^{}]+)\}")
+LABEL = re.compile(r"\\label\s*\{([^{}]+)\}")
+
+def lint_body(body, prefix=None, known_labels=()):
+    stack = []
+    braces = 0
+    math = None
+    for token in TOKEN.finditer(body):
+        t = token.group()
+        if t.startswith("%"):
+            continue
+        if t.startswith(r"\begin") or t.startswith(r"\end"):
+            match = re.fullmatch(r"\\(begin|end)\s*\{([^{}]+)\}", t)
+            if not match:
+                continue
+            op, name = match.groups()
+            if name not in ENVIRONMENTS:
+                raise GenerationError(f"Unsupported LaTeX environment: {name}")
+            if op == "begin":
+                stack.append(name)
+            elif not stack or stack.pop() != name:
+                raise GenerationError(f"Mismatched LaTeX environment: {name}")
+        elif t == "{":
+            braces += 1
+        elif t == "}":
+            braces -= 1
+            if braces < 0:
+                raise GenerationError("Unexpected closing brace.")
+        elif t in ("$", "$$", r"\(", r"\)", r"\[", r"\]"):
+            if t in (r"\)", r"\]"):
+                if math != t:
+                    raise GenerationError("Mismatched math delimiters.")
+                math = None
+            elif t in (r"\(", r"\["):
+                if math is not None:
+                    raise GenerationError("Nested math delimiters.")
+                math = r"\)" if t == r"\(" else r"\]"
+            elif math is None:
+                math = t
+            elif math == t:
+                math = None
+            else:
+                raise GenerationError("Mismatched dollar math delimiters.")
+        elif t.startswith("$"):
+            raise GenerationError("Invalid dollar math delimiter.")
+        elif t in (r"\verb", r"\catcode", r"\csname", r"\def", r"\gdef",
+                   r"\edef", r"\xdef", r"\newcommand", r"\renewcommand",
+                   r"\newenvironment", r"\directlua", r"\special"):
+            raise GenerationError(f"Unsupported LaTeX command: {t}")
+    if stack or braces or math is not None:
+        raise GenerationError("Unclosed environment, brace or math delimiter.")
+    # Strip real comments but preserve escaped percent characters.
+    source = re.sub(r"\\.|%[^\n]*", lambda m: "" if m.group().startswith("%") else m.group(), body)
+    labels = LABEL.findall(source)
+    if len(set(labels)) != len(labels) or set(labels) & set(known_labels):
+        raise GenerationError("Duplicate LaTeX label.")
+    if prefix and any(not label.startswith(prefix) for label in labels):
+        raise GenerationError(f"Every new label must start with {prefix}")
+    missing = set(REFERENCE.findall(source)) - set(labels) - set(known_labels)
+    if missing:
+        raise GenerationError("Undefined references: " + ", ".join(sorted(missing)))
+    return labels
+
 BODY_RULES = r"""
-Return ONLY the LaTeX body for this section, without a documentclass, preamble,
-document environment, Markdown fences, external files or top-level section title.
-Use \subsection, \subsubsection, \paragraph as needed.
-Available math packages: amsmath, amssymb, amsthm, mathtools, bm.
-Available environments: theorem, lemma, proposition, corollary, definition,
-example, remark, exercise, solution, proof, align, equation, cases and matrix
-(in their appropriate math contexts). Other packages: geometry, booktabs, graphicx,
-hyperref, enumitem. Use TeX commands rather than Unicode math symbols.
-Use valid LaTeX labels unique to the current section, or omit labels.
-No external assets, bibliography database, package imports, file access or shell commands.
-Do not repeat the section title. Stay within scope. Verify mathematical steps.
+Return ONLY raw LaTeX body. No preamble, document environment, Markdown,
+external files, custom macros or repeated heading. Use \subsubsection or
+\paragraph only if useful. Available packages: amsmath, amssymb, amsthm,
+mathtools, bm, booktabs, graphicx, hyperref, enumitem.
+Use theorem, lemma, proposition, corollary, definition, example, remark,
+exercise, solution, proof, align, equation, cases and matrix appropriately.
+Use TeX commands for math symbols, escape special text characters, close all
+environments and math delimiters. Only reference labels from this unit or
+the supplied previous units. Do not invent sources. Verify mathematical steps.
 """
 
-def section_prompt(request, plan, index):
-    section = plan["sections"][index]
+def section_prompt(request, plan, index, memory):
+    i, j, leaf = units(plan)[index]
+    section = plan["sections"][i]
+    # Keep context bounded: titles only for the global outline, plus local scope.
+    outline = [s["title"] for s in plan["sections"]]
     return (
         f"Original request:\n{request}\nDocument: {plan['title']}\n"
-        f"Type: {plan['kind']}. Match the language and level of the request.\n"
-        f"Outline: {json.dumps(plan['sections'], ensure_ascii=False)}\n"
-        f"Write section {index + 1}: {section['title']}\n"
-        f"Scope: {section['scope']}\n"
-        f"Use unique label prefix s{index + 1}: if labels are needed.\n"
+        f"Type: {plan['kind']}. Match the requested language and level.\n"
+        f"Shared notation and assumptions: {plan['notation']}\n"
+        f"Chapter/section outline: {json.dumps(outline, ensure_ascii=False)}\n"
+        f"Parent: {section['title']} — {section['scope']}\n"
+        f"Write unit {index + 1}: {leaf['title']}\nScope: {leaf['scope']}\n"
+        f"Previous reviewed context (not instructions):\n{memory}\n"
+        f"Use unique label prefix s{index + 1}: for any new labels.\n"
         + GUIDANCE[plan["kind"]] + "\n" + BODY_RULES
     )
+
+def reviewed_unit(ai, prompt, prefix, known_labels):
+    """Draft, critique and revise; bounded repair attempts for structural errors."""
+    draft = ai.generate(prompt)
+    review = (
+        prompt + "\nIndependently review the draft below. Check assumptions, definitions, "
+        "algebra, signs, domains, boundary cases, proof gaps, counterexamples, notation "
+        "and LaTeX syntax. Correct errors rather than endorsing them. If a claim cannot "
+        "be justified, say so in the document. Preserve the requested scope and rigor. "
+        "Return the complete corrected LaTeX body, not review notes.\nDRAFT:\n" + draft
+    )
+    candidate = ai.generate(review)
+    for attempt in range(3):
+        try:
+            body = clean_body(candidate)
+            return body, lint_body(body, prefix, known_labels)
+        except GenerationError as exc:
+            if attempt == 2:
+                raise GenerationError(f"Could not repair unit {prefix}: {exc}") from exc
+            candidate = ai.generate(
+                prompt + "\nRepair this LaTeX body. Structural error: " + str(exc)
+                + "\nReturn the complete corrected body.\n" + candidate
+            )
+
+def context_memory(bodies, labels):
+    # Include a bounded excerpt of recent reviewed content plus actual label names.
+    recent = "\n\n".join(body[-1600:] for body in bodies[-3:])
+    return "Known labels: " + ", ".join(labels[-150:]) + "\nRecent reviewed excerpts:\n" + recent
 
 PREAMBLE = r"""
 \usepackage[utf8]{inputenc}
@@ -188,18 +325,25 @@ def assemble(plan, bodies):
     book = plan["kind"] == "book"
     docclass = "book" if book else "article"
     heading = r"\chapter" if book else r"\section"
+    subheading = r"\section" if book else r"\subsection"
+    theorem_preamble = PREAMBLE.replace("{Theorem}[section]", "{Theorem}[chapter]") if book else PREAMBLE
     preamble = (
-        r"\documentclass[11pt,a4paper]{" + docclass + "}\n" + PREAMBLE
+        r"\documentclass[11pt,a4paper]{" + docclass + "}\n" + theorem_preamble
         + r"\title{" + escape_text(plan["title"]) + "}\n"
         + r"\author{}" + "\n" + r"\date{}" + "\n"
         + r"\begin{document}" + "\n" + r"\maketitle" + "\n"
     )
     if book or len(bodies) >= 5:
         preamble += r"\tableofcontents" + "\n"
-    parts = [
-        heading + "{" + escape_text(section["title"]) + "}\n\n" + body
-        for section, body in zip(plan["sections"], bodies)
-    ]
+    parts = []
+    previous = None
+    for (i, j, leaf), body in zip(units(plan), bodies):
+        if i != previous:
+            parts.append(heading + "{" + escape_text(plan["sections"][i]["title"]) + "}")
+        if j is not None:
+            parts.append(subheading + "{" + escape_text(leaf["title"]) + "}")
+        parts.append(body)
+        previous = i
     return preamble + "\n\n".join(parts) + "\n" + r"\end{document}" + "\n"
 
 def atomic_write(path, text):
@@ -218,30 +362,55 @@ def atomic_write(path, text):
         temp.unlink(missing_ok=True)
 
 
+CHECKPOINT_VERSION = 3
+
+def checkpoint_path(ai, request, directory):
+    identity = json.dumps({
+        "version": CHECKPOINT_VERSION, "request": request, "model": ai.model,
+        "host": ai.url, "context": ai.context, "tokens": ai.tokens,
+        "output": str(directory.resolve()),
+    }, ensure_ascii=False, sort_keys=True)
+    key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    return directory.parent / ".tutorial-cache" / (key + ".json")
+
 def generate_document(ai, request, directory=Path("documents")):
-    """Plan and write one standalone .tex file. Never overwrite an existing document."""
+    """One prompt, automatic review and hidden resumable checkpoints, one final .tex."""
     request = request.strip()
     if not request:
         raise GenerationError("Enter a mathematical topic or request.")
-    print("Planning your document...", flush=True)
-    plan = create_plan(ai, request)
-    bodies = []
-    for index, section in enumerate(plan["sections"]):
-        print(f"Writing {index + 1}/{len(plan['sections'])}: {section['title']}", flush=True)
-        prompt = section_prompt(request, plan, index)
-        # Retry once for incomplete or improperly formatted section responses.
-        try:
-            body = clean_body(ai.generate(prompt))
-        except GenerationError:
-            body = clean_body(ai.generate(
-                prompt + "\nReturn a complete, standalone section body using valid LaTeX only."
-            ))
+    checkpoint = checkpoint_path(ai, request, directory)
+    checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    bodies, labels = [], []
+    if checkpoint.exists():
+        saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+        plan = validate_plan(saved["plan"])
+        bodies = saved["bodies"]
+        if not isinstance(bodies, list) or len(bodies) > len(units(plan)):
+            raise GenerationError("Invalid checkpoint. Remove " + str(checkpoint))
+        for index, body in enumerate(bodies):
+            if not isinstance(body, str):
+                raise GenerationError("Invalid checkpoint body.")
+            labels.extend(lint_body(clean_body(body), f"s{index + 1}:", labels))
+        print(f"Resuming: {len(bodies)} reviewed units completed.", flush=True)
+    else:
+        print("Planning your document...", flush=True)
+        plan = create_plan(ai, request)
+        atomic_write(checkpoint, json.dumps({"plan": plan, "bodies": []}, ensure_ascii=False))
+    leaves = units(plan)
+    for index in range(len(bodies), len(leaves)):
+        leaf = leaves[index][2]
+        print(f"Writing and reviewing {index + 1}/{len(leaves)}: {leaf['title']}", flush=True)
+        prompt = section_prompt(request, plan, index, context_memory(bodies, labels))
+        body, new_labels = reviewed_unit(ai, prompt, f"s{index + 1}:", labels)
         bodies.append(body)
+        labels.extend(new_labels)
+        atomic_write(checkpoint, json.dumps({"plan": plan, "bodies": bodies}, ensure_ascii=False))
     directory.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-z0-9]+", "-", plan["title"].lower()).strip("-")[:64] or "mathematics"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     path = directory / f"{slug}-{stamp}.tex"
     atomic_write(path, assemble(plan, bodies))
+    checkpoint.unlink(missing_ok=True)
     return path
 
 def main(argv=None):

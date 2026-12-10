@@ -1,0 +1,45 @@
+# Roadmap: mathematics-first LaTeX author
+
+## Non-negotiable requirements
+
+- One natural-language request, no mandatory flags, questions, menus or manual planning.
+- Gemma 4 via local Ollama, pip installation, one standalone editable .tex result.
+- No unrelated tutorial modes, web UI, databases, or orchestration frameworks.
+- Never imply AI-reviewed mathematics is formally verified; never execute untrusted TeX on the host.
+
+## P0 — Reliability and quality
+
+- [x] Adaptive two-level planning: short solutions versus chapters and subsections.
+- [x] Shared notation guide, bounded recent-context memory and unique reference labels.
+- [x] Automatic draft, independent model critique/revision, bounded structural repair.
+- [x] Automatic hidden checkpoints, resume by repeating the same prompt, atomic final output.
+- [x] Structural checks for braces, math delimiters, environments and cross-references.
+- [x] Unit tests for hierarchy, review/repair, interruption/resume and unchanged CLI.
+- [ ] Run live Gemma 4 smoke tests on short problems, homework and long-form books; record exact model, runtime, memory and output.
+- [ ] Handle truncated responses by splitting units automatically and cap total prompt budgets.
+- [ ] Isolated TeX compiler validation and repair loop (no host execution, no external access). Test actual compilation with representative documents.
+- [ ] Evaluate mathematical correctness against a curated set of known solutions and proofs.
+
+## P1 — Mathematical rigor
+
+- [ ] Add independent symbolic checks for supported polynomial identities, derivatives, integrals and equations using a safe restricted input representation (no eval or unrestricted parsing).
+- [ ] Introduce structured definitions/theorems/assumptions ledger and global consistency audit across the complete document.
+- [ ] Detect missing homework questions and unresolved proof obligations; explicitly mark unverifiable results.
+- [ ] Improve reference integrity; do not fabricate bibliographic entries.
+- [ ] Support multilingual theorem titles and Unicode text with a documented engine strategy.
+
+## P2 — Long document quality and efficiency
+
+- [ ] Build a benchmark suite spanning calculus, algebra, analysis, probability, geometry, optimization and mathematical ML.
+- [ ] Measure compile success, correctness, scope coverage, notation consistency, latency and context usage.
+- [ ] Introduce deeper planning where evaluation demonstrates two levels are insufficient.
+- [ ] Compact long contexts, tune token allocation, and avoid unnecessary calls for trivial requests without sacrificing accuracy.
+- [ ] Harden checkpoint validation, concurrent-run isolation and corruption recovery.
+- [ ] Test interruption during every generation phase and add cross-platform installation checks.
+
+## Definition of done
+
+Every supported scenario produces a usable, self-contained LaTeX document from one request.
+Quality is measured with independently checked answers and compilation, not just model reviews
+or mocked tests. Arbitrary theorem correctness cannot be guaranteed by this software.
+Keep the CLI unchanged while improving internals.

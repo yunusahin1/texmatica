@@ -4,39 +4,84 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
-
 import main
 
-PLAN = {"title": "Linear algebra & proofs", "kind": "book",
-        "sections": [{"title": "Vector spaces", "scope": "Definitions"},
-                     {"title": "Bases", "scope": "Proofs"}]}
+PLAN = {"title": "Linear algebra & proofs", "kind": "book", "notation": "V is a vector space.",
+        "sections": [
+            {"title": "Vector spaces", "scope": "Definitions", "subsections": [
+                {"title": "Axioms", "scope": "Vector space axioms"},
+                {"title": "Examples", "scope": "Examples of vector spaces"}]},
+            {"title": "Bases", "scope": "Proofs", "subsections": []}
+        ]}
+BODIES = [r"Let $V$ be a vector space. \label{s1:space}",
+          r"See \ref{s1:space}. Example: $\mathbb{R}^2$.",
+          r"\begin{proof} A finite basis spans $V$. \end{proof}"]
+
+def fake_ai(responses):
+    ai = Mock(model="gemma4:latest", url="http://localhost:11434/api/generate",
+              context=16384, tokens=8192)
+    ai.generate.side_effect = responses
+    return ai
 
 class MathDocumentTests(unittest.TestCase):
-    def test_one_document(self):
-        ai = Mock()
-        ai.generate.side_effect = [
-            json.dumps(PLAN), r"Let $V$ be a vector space.",
-            r"\begin{proof} Trivial. \end{proof}"
-        ]
+    def test_hierarchical_document_and_context(self):
+        ai = fake_ai([json.dumps(PLAN)] + [v for body in BODIES for v in (body, body)])
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp) / "documents"
             path = main.generate_document(ai, "Write a book", directory)
             self.assertEqual(list(directory.iterdir()), [path])
+            self.assertEqual(list((Path(tmp) / ".tutorial-cache").iterdir()), [])
             source = path.read_text(encoding="utf-8")
             self.assertIn(r"\documentclass[11pt,a4paper]{book}", source)
             self.assertIn(r"\chapter{Vector spaces}", source)
+            self.assertIn(r"\section{Axioms}", source)
+            self.assertIn(r"\section{Examples}", source)
             self.assertIn(r"\title{Linear algebra \& proofs}", source)
             self.assertEqual(source.count(r"\end{document}"), 1)
+            self.assertEqual(ai.generate.call_count, 7)
+            self.assertIn("V is a vector space.", ai.generate.call_args_list[3].args[0])
+            self.assertIn("s1:space", ai.generate.call_args_list[3].args[0])
+            self.assertIn("Independently review", ai.generate.call_args_list[2].args[0])
+
+    def test_automatic_resume(self):
+        ai = fake_ai([json.dumps(PLAN), BODIES[0], BODIES[0], main.GenerationError("offline")])
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "documents"
+            with self.assertRaises(main.GenerationError):
+                main.generate_document(ai, "Write a book", directory)
+            self.assertFalse(directory.exists())
+            ai.generate.reset_mock(side_effect=True)
+            ai.generate.side_effect = [v for body in BODIES[1:] for v in (body, body)]
+            path = main.generate_document(ai, "Write a book", directory)
+            self.assertEqual(ai.generate.call_count, 4)
+            self.assertIn(BODIES[0], path.read_text(encoding="utf-8"))
+
+    def test_review_repair(self):
+        ai = fake_ai(["draft", r"\begin{proof} unclosed", r"\begin{proof} fixed \end{proof}"])
+        body, labels = main.reviewed_unit(ai, "prompt", "s1:", [])
+        self.assertIn("fixed", body)
+        self.assertEqual(labels, [])
+        self.assertIn("Unclosed environment", ai.generate.call_args.args[0])
 
     def test_bad_plan(self):
         with self.assertRaises(main.GenerationError):
-            main.validate_plan({"title": "x", "kind": "book", "sections": ["bad"]}, 4)
+            main.validate_plan({"title": "x", "kind": "book", "sections": ["bad"]})
 
     def test_raw_latex(self):
         fence = chr(96) * 3
         self.assertEqual(main.clean_body(fence + "latex\n$x$\n" + fence), "$x$")
         with self.assertRaises(main.GenerationError):
             main.clean_body(r"\input{secret}")
+
+    def test_lint(self):
+        valid = r"\begin{align} x&=1 \end{align} \(x^2\) \{ \% \label{s1:x}"
+        self.assertEqual(main.lint_body(valid, "s1:"), ["s1:x"])
+        self.assertEqual(main.lint_body("% unmatched {\n$x$"), [])
+        for bad in [r"\begin{proof}\end{lemma}", "{x", "$x", r"\ref{missing}",
+                    r"\label{s1:x}\label{s1:x}", r"\begin{unknown}\end{unknown}",
+                    r"\label{wrong}", r"\def\a{b}"]:
+            with self.subTest(bad=bad), self.assertRaises(main.GenerationError):
+                main.lint_body(bad, "s1:")
 
     @patch("main.requests.post")
     def test_gemma(self, post):
