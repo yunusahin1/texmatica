@@ -9,6 +9,8 @@
 
 ## P0 — Reliability and quality
 
+- [x] Select compatible local TeX engine, initialize writable font caches, fall back on startup failures, and retain the first useful compiler diagnostic.
+
 - [x] Prefer installed system LuaLaTeX on Linux with Bubblewrap isolation; Docker fallback; setup diagnostics and real local compiler integration workflow.
 
 - [x] Automatically publish a matching PDF after creation and revision, transfer binary output from the isolated compiler, retain source on failure, and support /compile retry.

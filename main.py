@@ -12,7 +12,7 @@ from workspace import Workspace
 from terminal_ui import Activity, stage, message, result
 from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
 from revision import revise_document, parse_reference, RevisionError, check_references
-from texcheck import available as compiler_available, compile_source, error_unit, CompileError, publish_pdf
+from texcheck import available as compiler_available, compile_source, error_unit, CompileError, publish_pdf, compiler_diagnostic, startup_failure
 from symbolic import CHECK_SCHEMA, EXTRACTION_PROMPT, CheckError, inspect_claims
 from ledger import (ENTRY_SCHEMA, LedgerError, extract_entries, extraction_prompt,
                     relevant_memory, audit_document)
@@ -586,6 +586,9 @@ def compile_revision(ai, request, prefix, blocks, suffix, chosen):
             break
         if outcome["ok"]:
             break
+        if startup_failure(outcome["log"]):
+            warnings = ["Compiler initialization failed (not a document error): " + compiler_diagnostic(outcome["log"])]
+            break
         index = error_unit(marked,outcome["log"])
         if attempt == 2 or index is None or not 0 <= index < len(blocks) or blocks[index]["id"] not in chosen:
             warnings = ["Compiler error outside selected repair scope or retry budget: " + outcome["log"][-600:]]
@@ -756,9 +759,11 @@ def compiler_review(ai, request, plan, bodies):
             return bodies, ["Isolated compilation unavailable: " + str(exc)]
         if outcome["ok"]:
             return fit_short_document(ai, request, plan, bodies, outcome)
+        if startup_failure(outcome["log"]):
+            return bodies, ["Compiler initialization failed (not a document error): " + compiler_diagnostic(outcome["log"])]
         index = error_unit(source, outcome["log"])
         if attempt == 2 or index is None or not 0 <= index < len(bodies):
-            return bodies, ["LaTeX compiler did not pass: " + outcome["log"][-600:]]
+            return bodies, ["LaTeX compiler did not pass: " + compiler_diagnostic(outcome["log"])]
         # Revise only the offending unit; retain labels referenced by other units.
         other_labels = [label for j,b in enumerate(bodies) if j != index
                         for label in LABEL.findall(b)]

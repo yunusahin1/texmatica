@@ -153,14 +153,16 @@ yourself. Automatic compilation requires the isolated compiler setup below.
 
 ## Automatic PDF compilation
 
-On Linux, TeXMatica automatically prefers the installed LuaLaTeX engine inside
-a Bubblewrap sandbox. If you already have texlive-full, you do not need to
+On Linux, TeXMatica automatically prefers installed pdfLaTeX for ordinary Latin-script mathematics
+and LuaLaTeX for Unicode-heavy documents, inside a Bubblewrap sandbox. If you already have texlive-full, you do not need to
 install another TeX distribution or build a Docker image. On Debian/Ubuntu,
 install the small sandbox package if it is missing:
 
     sudo apt install bubblewrap
 
-Check that both lualatex and bwrap are on PATH. The system must permit Bubblewrap
+Check that pdflatex or lualatex, and bwrap, are on PATH. Writable font-cache
+directories are created inside the sandbox. If engine initialization fails,
+TeXMatica tries the other installed engine when appropriate. The system must permit Bubblewrap
 user namespaces. Standard system TeX Live installations under /usr or /bin are
 supported; installations entirely under a user's home directory are not mounted.
 The sandbox has no network, project files or home directory, and uses private

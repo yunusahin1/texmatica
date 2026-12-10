@@ -34,6 +34,7 @@ SYSTEM_PATHS = ("/usr", "/bin", "/sbin", "/lib", "/lib64",
                 "/etc/alternatives", "/var/lib/texmf", "/var/cache/fontconfig")
 
 LOCAL_SCRIPT = """set -eu
+mkdir -p "$TEXMFVAR" "$TEXMFCONFIG" "$TEXMFCACHE"
 cat > document.tex
 "$1" -no-shell-escape -interaction=nonstopmode -halt-on-error -file-line-error document.tex >&2
 "$1" -no-shell-escape -interaction=nonstopmode -halt-on-error -file-line-error document.tex >&2
@@ -41,12 +42,14 @@ test -s document.pdf
 cat document.pdf
 """
 
-def local_tools():
+def local_tools(engine_name=None):
     if not sys.platform.startswith("linux"):
         return None
-    bwrap, engine = shutil.which("bwrap"), shutil.which("lualatex")
+    bwrap = shutil.which("bwrap")
+    engine_names = (engine_name,) if engine_name else ("lualatex", "pdflatex")
+    engine = next((path for name in engine_names if (path := shutil.which(name))), None)
     # Do not mount arbitrary user-controlled executable directories.
-    if not bwrap or not engine or Path(bwrap).name != "bwrap" or Path(engine).name != "lualatex":
+    if not bwrap or not engine or Path(bwrap).name != "bwrap" or Path(engine).name not in ("lualatex", "pdflatex"):
         return None
     if not any(engine.startswith(prefix) for prefix in ("/usr/", "/bin/")):
         return None
@@ -71,8 +74,7 @@ def sandbox_args(bwrap):
         args += ["--setenv", key, value]
     return args
 
-def local_available():
-    tools = local_tools()
+def probe_local(tools):
     if not tools:
         return False
     try:
@@ -85,22 +87,25 @@ def local_available():
     except (OSError, subprocess.TimeoutExpired):
         return False
 
+def local_available():
+    return probe_local(local_tools()) or probe_local(local_tools("pdflatex"))
+
 def available():
     return local_available() or docker_available()
 
 def compiler_setup_hint():
     if sys.platform.startswith("linux"):
-        if not shutil.which("lualatex"):
-            reason = "Local LuaLaTeX was not found on PATH. Install TeX Live (including LuaLaTeX)."
+        if not (shutil.which("lualatex") or shutil.which("pdflatex")):
+            reason = "No local LaTeX engine found on PATH. Install TeX Live."
         elif not shutil.which("bwrap"):
-            reason = "Local LuaLaTeX found; install Bubblewrap (Debian/Ubuntu: sudo apt install bubblewrap)."
+            reason = "Local TeX Live found; install Bubblewrap (Debian/Ubuntu: sudo apt install bubblewrap)."
         else:
-            reason = "Local LuaLaTeX/Bubblewrap sandbox is unavailable. Check whether user namespaces are permitted."
+            reason = "Local TeX Live/Bubblewrap sandbox is unavailable. Check whether user namespaces are permitted."
         return reason + " Alternatively use Docker: " + BUILD_COMMAND
     return "Install/start Docker and build the isolated compiler: " + BUILD_COMMAND
 
 def compile_local(source, tools):
-    """Use installed LuaLaTeX, with a private tmpfs and no network or host project."""
+    """Use installed LaTeX, with private tmpfs and no network or host project."""
     bwrap, engine = tools
     args = sandbox_args(bwrap)
     # prlimit is inside the sandbox; it bounds CPU, address space and each
@@ -118,7 +123,7 @@ def compile_local(source, tools):
             if proc.returncode != 0:
                 if log.lstrip().startswith(("bwrap:", "prlimit:")):
                     raise CompileError("Local TeX sandbox failed: " + log[-800:])
-                return {"ok": False, "log": log, "pdf": None, "backend": "local"}
+                return {"ok": False, "log": log, "pdf": None, "backend": "local", "engine": Path(engine).name}
             if not 0 < pdf_file.tell() <= MAX_PDF_BYTES:
                 raise CompileError("Local compiler produced no PDF or exceeded the size limit.")
             pdf_file.seek(0)
@@ -131,16 +136,73 @@ def compile_local(source, tools):
     except OSError as exc:
         raise CompileError(str(exc)) from exc
 
+def prefers_pdftex(source):
+    """Use pdfLaTeX for ordinary Latin-script math; Unicode engines for other scripts.
+
+    The generated preamble explicitly supports both engines. External documents
+    that require fontspec or unicode-math should keep LuaLaTeX.
+    """
+    visible = re.sub(r"(?m)^%[^\n]*", "", source)
+    if "unicode-math" in visible or ("fontspec" in visible and r"\ifPDFTeX" not in visible):
+        return False
+    return all(ord(c) <= 0x024f or c in "–—‘’“”…" for c in visible)
+
+def startup_failure(log):
+    lower = log.lower()
+    return ("luaotfload" in lower and any(s in lower for s in
+            ("fatal error", "stack traceback", "writable cache", "fontloader", "module"))) or any(
+            s in lower for s in ("can't find the format file", "cannot find the format",
+                                 "bwrap:", "prlimit:", "no writable cache"))
+
+def unicode_failure(log):
+    lower = log.lower()
+    return any(s in lower for s in ("unicode character", "not set up for use with latex",
+                                    "requires either xetex or luatex", "requires xetex or luatex"))
+
+def compiler_diagnostic(log, limit=900):
+    """Keep the first useful error rather than only the final TeX traceback."""
+    lines = log.splitlines()
+    for i,line in enumerate(lines):
+        if re.search(r"(?i)(fatal error|error:|^!|cannot |can't |no writable cache|attempt to |not found|bwrap:|prlimit:)", line):
+            if "no output PDF file" in line or "Fatal error occurred" in line:
+                continue
+            return "\n".join(lines[max(0,i-1):i+5])[:limit]
+    return log[-limit:]
+
 def compile_source(source):
-    """Prefer sandboxed local TeX Live; retain Docker as a portable fallback."""
+    """Prefer a compatible installed engine, with bounded isolated fallbacks."""
+    last = None
+    infrastructure = None
     if local_available():
-        tools = local_tools()
-        if tools:
+        primary = local_tools("pdflatex") if prefers_pdftex(source) else local_tools("lualatex")
+        primary = primary or local_tools()
+        candidates = [primary] if primary else []
+        if primary:
+            alternate_name = "lualatex" if Path(primary[1]).name == "pdflatex" else "pdflatex"
+            alternate = local_tools(alternate_name)
+            if alternate and alternate != primary:
+                candidates.append(alternate)
+        for index, tools in enumerate(candidates):
             try:
-                return compile_local(source, tools)
-            except CompileError:
-                if not docker_available():
-                    raise
+                outcome = compile_local(source, tools)
+            except CompileError as exc:
+                infrastructure = exc
+                if index+1 < len(candidates):
+                    stage("Local compiler unavailable; trying another installed engine")
+                continue
+            if outcome["ok"]:
+                return outcome
+            last = outcome
+            log = outcome["log"]
+            recoverable = startup_failure(log) or (Path(tools[1]).name == "pdflatex" and unicode_failure(log))
+            if not recoverable:
+                return outcome
+            if index+1 < len(candidates):
+                stage("Compiler initialization or Unicode issue; trying another installed engine")
+        if last is not None and not docker_available():
+            return last
+        if infrastructure is not None and last is None and not docker_available():
+            raise infrastructure
     return compile_docker(source)
 
 def compile_docker(source):
@@ -225,12 +287,13 @@ def publish_pdf(source_path):
         source = source_path.read_bytes()
         outcome = compile_source(source.decode("utf-8"))
         if not outcome["ok"]:
-            raise CompileError(outcome["log"][-800:] or "LaTeX compilation failed.")
+            raise CompileError(compiler_diagnostic(outcome["log"]) or "LaTeX compilation failed.")
         if source_path.read_bytes() != source:
             raise CompileError("Source changed during compilation; retry /compile.")
         write_pdf(destination, outcome.get("pdf"))
         backend = outcome.get("backend", "docker")
-        result(f"PDF: {destination} ({'local TeX Live' if backend == 'local' else 'Docker'})")
+        engine = outcome.get("engine", "TeX Live")
+        result(f"PDF: {destination} ({engine if backend == 'local' else 'Docker'})")
         return destination
     except (CompileError, OSError, ValueError) as exc:
         message(f"Warning: PDF not updated. LaTeX source retained at {source_path}. {exc}", "yellow", error=True)

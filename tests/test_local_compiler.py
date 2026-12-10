@@ -56,6 +56,41 @@ class LocalCompilerTests(unittest.TestCase):
         self.assertIn("-no-shell-escape",texcheck.LOCAL_SCRIPT)
         self.assertEqual(run.call_args.kwargs["input"],b"math")
 
+    def test_engine_selection_and_fallback(self):
+        lua = ("/usr/bin/bwrap","/usr/bin/lualatex")
+        pdf = ("/usr/bin/bwrap","/usr/bin/pdflatex")
+        failure = {"ok":False,"log":"luaotfload: no writable cache path\nstack traceback\nFatal error"}
+        success = {"ok":True,"log":"","pdf":PDF,"backend":"local","engine":"pdflatex"}
+        with patch("texcheck.local_available",return_value=True), \
+             patch("texcheck.local_tools",side_effect=lambda name=None: pdf if name=="pdflatex" else lua), \
+             patch("texcheck.compile_local",side_effect=[failure,success]) as compile_, \
+             patch("texcheck.compile_docker") as docker:
+            self.assertEqual(texcheck.compile_source("Unicode: λ")["engine"],"pdflatex")
+            self.assertEqual([c.args[1] for c in compile_.call_args_list],[lua,pdf])
+            docker.assert_not_called()
+        with patch("texcheck.local_available",return_value=True), \
+             patch("texcheck.local_tools",side_effect=lambda name=None: pdf if name=="pdflatex" else lua), \
+             patch("texcheck.compile_local",return_value=success) as compile_:
+            texcheck.compile_source(r"\documentclass{article}\begin{document}$ab+1$\end{document}")
+            compile_.assert_called_once()
+            self.assertEqual(compile_.call_args.args[1],pdf)
+
+    def test_real_document_errors_do_not_switch_engines(self):
+        failure = {"ok":False,"log":"./document.tex:7: Undefined control sequence."}
+        with patch("texcheck.local_available",return_value=True), \
+             patch("texcheck.local_tools",side_effect=lambda name=None: ("/usr/bin/bwrap","/usr/bin/"+(name or "lualatex"))), \
+             patch("texcheck.compile_local",return_value=failure) as compile_:
+            self.assertEqual(texcheck.compile_source("text"),failure)
+            compile_.assert_called_once()
+
+    def test_first_diagnostic_and_cache(self):
+        log="luaotfload | error: no writable cache path\n" + ("traceback\n"*200)
+        self.assertIn("no writable cache path",texcheck.compiler_diagnostic(log))
+        self.assertIn('mkdir -p "$TEXMFVAR" "$TEXMFCONFIG" "$TEXMFCACHE"',texcheck.LOCAL_SCRIPT)
+        self.assertTrue(texcheck.prefers_pdftex(r"\ifPDFTeX \else \usepackage{fontspec}\fi"))
+        self.assertFalse(texcheck.prefers_pdftex(r"\usepackage{fontspec}"))
+        self.assertFalse(texcheck.prefers_pdftex("Линейная алгебра"))
+
 @unittest.skipUnless(os.getenv("TEXMATICA_RUN_LOCAL_TEX_TEST")=="1","optional real local TeX integration")
 class LocalIntegrationTests(unittest.TestCase):
     def test_real_local_pdf(self):
@@ -65,6 +100,14 @@ class LocalIntegrationTests(unittest.TestCase):
         self.assertTrue(result["ok"],result["log"])
         self.assertEqual(result["backend"],"local")
         self.assertTrue(texcheck.valid_pdf(result["pdf"]))
+
+    def test_real_lualatex_unicode(self):
+        import main
+        plan={"title":"Линейная алгебра","kind":"notes","language":"ru","notation":"",
+              "sections":[{"title":"Матрицы","scope":"test","subsections":[]}]}
+        result=texcheck.compile_source(main.assemble(plan,["Матрица $A$."]))
+        self.assertTrue(result["ok"],result["log"])
+        self.assertEqual(result["engine"],"lualatex")
 
     def test_host_file_not_mounted(self):
         import tempfile
