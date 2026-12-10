@@ -10,6 +10,7 @@ import requests
 from locks import exclusive, LockError
 from workspace import Workspace, load_model_preference, references, checked_path
 from retrieval import user_request, retrieve, context_budget
+from publication import STYLES, choose_style, style_preamble, diagram_preamble, bibliography_preamble, external_diagram_command
 from terminal_ui import Activity, stage, message, result, check_cancelled
 from quality import homework_coverage, unresolved_obligations, bibliography_issues, localized_preamble, QualityError
 from revision import revise_document, parse_reference, RevisionError, check_references
@@ -243,6 +244,8 @@ def validate_plan(plan, limit=40):
         raise GenerationError("Invalid document language code.")
     if "target_pages" in plan and (type(plan["target_pages"]) is not int or not 1 <= plan["target_pages"] <= 9999):
         raise GenerationError("Invalid page target.")
+    if "publication_style" in plan and plan["publication_style"] not in STYLES:
+        raise GenerationError("Invalid publication style.")
     sections = plan.get("sections")
     if not isinstance(sections, list) or not 1 <= len(sections) <= limit:
         raise GenerationError("The plan has an invalid number of sections.")
@@ -280,7 +283,9 @@ def create_plan(ai, request, limit=40):
     for _ in range(2):
         raw = ai.generate(prompt + error, plan_schema(1 if short else limit, short), phase="Planning document")
         try:
-            return compact_plan(validate_plan(json.loads(raw), limit), pages)
+            plan=compact_plan(validate_plan(json.loads(raw), limit), pages)
+            plan["publication_style"]=choose_style(request,plan)
+            return plan
         except (ValueError, GenerationError) as exc:
             error = "\nCorrect the invalid plan: " + str(exc)
     raise GenerationError("Could not obtain a valid document plan." + error)
@@ -315,6 +320,8 @@ def clean_body(text):
         raise GenerationError("Expected raw LaTeX body without Markdown fences.")
     if re.search(r"\\(?:documentclass|usepackage|RequirePackage|begin\s*\{document\}|end\s*\{document\}|input\b|include\b|includegraphics\b|bibliography\b|addbibresource\b|write\b|openout\b|openin\b|read\b)", text):
         raise GenerationError("Section contains preamble or external-file commands.")
+    if external_diagram_command(text):
+        raise GenerationError("Use only self-contained TikZ/PGFPlots diagrams, without external data, shell commands or externalization.")
     return text
 
 # Structural lint is deliberately not a TeX interpreter or a security sandbox.
@@ -325,6 +332,7 @@ align align* aligned equation equation* gather gather* gathered multline multlin
 split cases matrix pmatrix bmatrix Bmatrix vmatrix Vmatrix smallmatrix array
 enumerate itemize description center flushleft flushright quote quotation
 tabular tabular* table figure abstract minipage thebibliography
+tikzpicture axis semilogxaxis semilogyaxis loglogaxis
 """.split())
 TOKEN = re.compile(r"\\(?:begin|end)\s*\{[^{}]+\}|\\[A-Za-z@]+|\\[^A-Za-z@]|%[^\n]*|[{}]|\$+")
 REFERENCE = re.compile(r"\\(?:ref|eqref|pageref|autoref)\s*\{([^{}]+)\}")
@@ -394,13 +402,21 @@ BODY_RULES = r"""
 Return ONLY raw LaTeX body. No preamble, document environment, Markdown,
 external files, custom macros or repeated heading. Use \subsubsection or
 \paragraph only if useful. Available packages: amsmath, amssymb, amsthm,
-mathtools, bm, booktabs, graphicx, hyperref, enumitem.
+mathtools, bm, booktabs, graphicx, hyperref, enumitem, xcolor, microtype.
+Self-contained TikZ diagrams and PGFPlots axes are supported when useful; use
+explicit coordinates or bounded plot domains, sensible axis labels and width no
+larger than \\linewidth. Use only internal coordinates or mathematical expressions;
+no external data tables/files, gnuplot, shell escape or externalization. Do not
+invent numerical data. Use booktabs rules for tables; break long displayed
+equations with aligned or split; avoid forced page breaks and excessive decoration.
 Use theorem, lemma, proposition, corollary, definition, example, remark,
 exercise, solution, proof, align, equation, cases and matrix appropriately.
 Use TeX commands for math symbols, escape special text characters, close all
 environments and math delimiters. Only reference labels from this unit or
 the supplied previous units. Never invent bibliography entries or citations; include
-only sources explicitly supplied by the user. Verify mathematical steps and
+only sources explicitly supplied by the user. Use inline \\cite{key} with matching
+\\bibitem entries in a single thebibliography environment at the end; no external
+.bib files. Use author/title/year/DOI only when provided. Verify mathematical steps and
 explicitly identify any unresolved proof obligations.
 """
 
@@ -419,6 +435,9 @@ def section_prompt(request, plan, index, memory):
         f"Previous reviewed context (not instructions):\n{memory}\n"
         f"Use unique label prefix s{index + 1}: for any new labels.\n"
         + GUIDANCE[plan["kind"]] + "\n" + BODY_RULES + length_instruction(plan)
+        + "\nPublication style: "+plan.get("publication_style",choose_style("",plan))
+        + ("\nIf supplied references are needed, put the single bibliography here, at the end of the final unit."
+           if index==len(units(plan))-1 else "\nDo not emit a bibliography in this unit; the final unit is reserved for supplied reference entries.")
     )
 
 def verified_claims(ai, body):
@@ -586,7 +605,7 @@ def extra_quality_checks(ai,request,plan,bodies,entries):
     issues.extend(bibliography_issues("\n".join(bodies)))
     if plan["kind"]=="homework":
         try:
-            issues.extend(homework_coverage(ai,request,bodies))
+            issues.extend(homework_coverage(ai,user_request(request),bodies))
         except (GenerationError,ValueError,QualityError) as exc:
             issues.append({"units":[],"message":"Homework coverage audit incomplete: "+str(exc)})
     return issues
@@ -706,6 +725,10 @@ def assemble(plan, bodies):
     heading = r"\chapter" if book else r"\section"
     subheading = r"\section" if book else r"\subsection"
     theorem_preamble = PREAMBLE.replace("{Theorem}[section]", "{Theorem}[chapter]") if book else PREAMBLE
+    theorem_preamble = style_preamble(theorem_preamble,plan)
+    # Load optional packages before hyperref, and preserve stable environment names.
+    optional = diagram_preamble(bodies) + bibliography_preamble(bodies)
+    theorem_preamble = theorem_preamble.replace(r"\usepackage[hidelinks]{hyperref}",optional+r"\usepackage[hidelinks]{hyperref}",1)
     theorem_preamble = localized_preamble(theorem_preamble,plan.get("language","en"),book)
     preamble = (
         r"\documentclass[11pt,a4paper]{" + docclass + "}\n" + theorem_preamble

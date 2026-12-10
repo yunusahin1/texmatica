@@ -12,7 +12,7 @@ class RetrievalTests(unittest.TestCase):
             root=Path(tmp)
             path=root/"book.tex"
             data="\\section{Introduction}\n"+("General background.\n"*1200)+"\\section{Compactness}\nA compact space has a finite subcover.\n"
-            path.write_text(data,encoding="utf-8")
+            path.write_bytes(data.encode("utf-8"))
             context,records=retrieve([path],"Explain compactness finite subcover",1600,root)
             self.assertIn("finite subcover",context)
             self.assertGreater(records[0]["lines"][0],1200)

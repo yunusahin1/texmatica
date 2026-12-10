@@ -45,6 +45,7 @@ class LocalCompilerTests(unittest.TestCase):
         run.side_effect=fake_run
         result=texcheck.compile_local("math",("/usr/bin/bwrap","/usr/bin/lualatex"))
         self.assertEqual(result["pdf"],PDF)
+        self.assertEqual(result["engine"],"lualatex")
         args=run.call_args.args[0]
         self.assertIn("--unshare-all",args)
         self.assertIn("--clearenv",args)
@@ -109,6 +110,15 @@ class LocalIntegrationTests(unittest.TestCase):
         local=texcheck.compile_local(source,texcheck.local_tools("lualatex"))
         self.assertTrue(local["ok"],local["log"])
         self.assertEqual(local["engine"],"lualatex")
+
+    def test_local_publication_plot(self):
+        import main
+        plan={"title":"Functions","kind":"notes","notation":"",
+              "publication_style":"lecture","sections":[{"title":"Graph","scope":"test","subsections":[]}]}
+        body=r"\begin{tikzpicture}\begin{axis}[domain=-1:1]\addplot {x^2};\end{axis}\end{tikzpicture}"
+        result=texcheck.compile_local(main.assemble(plan,[body]),texcheck.local_tools("pdflatex"))
+        self.assertTrue(result["ok"],result["log"])
+        self.assertEqual(result["engine"],"pdflatex")
 
     def test_host_file_not_mounted(self):
         import tempfile

@@ -301,3 +301,29 @@ with file names and line ranges, within a shared context budget. This is
 lexical retrieval, not a claim of complete semantic reading. Unselected
 files, external assets and recursive includes are not automatically read.
 References are limited to four UTF-8 .tex files, each at most 2 MB.
+
+
+## Publication-quality documents
+
+TeXMatica selects a restrained mathematical layout automatically. Use
+"style: classic", "style: lecture", or "style: compact" in a request to
+override it. Classic uses a conventional article layout, lecture emphasizes
+theorem headings with a muted accent, and compact reduces title and list
+spacing for short notes and worksheets. All use consistent paragraph spacing,
+microtypography, booktabs tables, and stable theorem/label names. Short
+documents without an outer numbered section use a document-wide theorem
+counter. Books retain chapter-based numbering.
+
+Self-contained TikZ and PGFPlots diagrams are supported and required packages
+are loaded only when diagrams appear. Ask for a diagram or function plot in
+natural language. External plot files, shell/gnuplot plots and externalization
+are not supported. The isolated compiler remains mandatory. If using Docker,
+rebuild the compiler image after updating; system TeX Live with the
+texlive-pictures package can also compile these diagrams.
+
+Citations use a standalone thebibliography environment. Only user-supplied
+references may be included; bibliography checks flag duplicates, unresolved
+keys and multiple bibliography sections. Entries are not independently
+authenticated. TeXMatica reports significant horizontal overflows after PDF
+creation. Compilation cannot establish that diagrams or mathematical
+statements are correct.

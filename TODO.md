@@ -84,7 +84,7 @@ Keep the CLI unchanged while improving internals.
 
 1. [x] Full terminal workspace: persistent Explorer, mouse/keyboard navigation, conversation, framed input, task status, model selection and platform file opening.
 2. [x] Document intelligence: bounded section retrieval, exact source line ranges, multiple references, read-only comparison context and targeted revision previews. Live retrieval quality evaluation and arbitrary external assets remain open.
-3. [ ] Publication quality: layouts, diagrams, bibliography and formatting controls.
+3. [x] Publication quality: classic/lecture/compact presets, short-document numbering, self-contained TikZ/PGFPlots, standalone bibliography diagnostics and overflow notices.
 4. [ ] Project intelligence: TEXMATICA.md conventions and reusable project instructions.
 5. [ ] Intelligent generation modes: adaptive effort and explicit overrides.
 6. [ ] Model management: capabilities, throughput, context and reviewer model.

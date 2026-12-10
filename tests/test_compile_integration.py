@@ -22,6 +22,29 @@ class CompilerIntegration(unittest.TestCase):
                 self.assertTrue(result["pdf"].startswith(b"%PDF-"))
                 self.assertTrue(result["pdf"].rstrip().endswith(b"%%EOF"))
 
+    def test_publication_diagram_and_bibliography(self):
+        plan={"title":"Quadratic functions","kind":"notes","language":"en","notation":"",
+              "publication_style":"lecture","sections":[{"title":"Graphs","scope":"Test","subsections":[]}]}
+        body=r"""
+\begin{definition} A quadratic function has degree two. \end{definition}
+\begin{theorem} $x^2\geq 0$ for all real $x$. \end{theorem}
+\begin{proof} A square is nonnegative. \end{proof}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=0.65\linewidth,height=5cm,xlabel={$x$},ylabel={$y$},domain=-2:2,samples=41]
+\addplot[blue,thick] {x^2};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+A supplied reference is cited here \cite{fixture}.
+\begin{thebibliography}{9}
+\bibitem{fixture} Supplied integration-test reference.
+\end{thebibliography}
+"""
+        result=compile_source(main.assemble(plan,[body]))
+        self.assertTrue(result["ok"],result["log"])
+        self.assertTrue(result["pdf"].startswith(b"%PDF-"))
+
     def test_publish_real_pdf(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "math notes.tex"

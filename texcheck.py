@@ -8,6 +8,7 @@ import uuid
 import sys
 from pathlib import Path
 from terminal_ui import stage, message, result
+from publication import layout_notices
 
 IMAGE = "tutorial-cli-tex:pdf-v1"
 BUILD_COMMAND = "docker build -f docker/Dockerfile -t " + IMAGE + " ."
@@ -132,7 +133,7 @@ def compile_local(source, tools):
             pdf = pdf_file.read()
             if not valid_pdf(pdf):
                 raise CompileError("Local compiler returned incomplete PDF bytes.")
-            return {"ok": True, "log": log, "pdf": pdf, "backend": "local"}
+            return {"ok": True, "log": log, "pdf": pdf, "backend": "local", "engine": Path(engine).name}
     except subprocess.TimeoutExpired as exc:
         raise CompileError("Local TeX compilation timed out.") from exc
     except OSError as exc:
@@ -296,6 +297,8 @@ def publish_pdf(source_path):
         backend = outcome.get("backend", "docker")
         engine = outcome.get("engine", "TeX Live")
         result(f"PDF: {destination} ({engine if backend == 'local' else 'Docker'})", path=destination)
+        for notice in layout_notices(outcome.get("log","")):
+            message("Warning: "+notice,"yellow",error=True)
         return destination
     except (CompileError, OSError, ValueError) as exc:
         message(f"Warning: PDF not updated. LaTeX source retained at {source_path}. {exc}", "yellow", error=True)

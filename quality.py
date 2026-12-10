@@ -67,6 +67,11 @@ def bibliography_issues(source):
     citations=re.findall(r"\\(?:cite|citep|citet|autocite|parencite|textcite)\*?\s*(?:\[[^\]\r\n]*\]\s*){0,2}\{([^{}]+)\}",visible)
     referenced={k.strip() for group in citations for k in group.split(",") if k.strip()}
     issues=[]
+    environments=len(re.findall(r"\\begin\s*\{thebibliography\}",visible))
+    if environments>1:
+        issues.append({"units":[],"message":"Multiple bibliography environments: consolidate supplied references at the end."})
+    if re.search(r"\\(?:autocite|parencite|textcite)\b",visible):
+        issues.append({"units":[],"message":"Unsupported bibliography citation style; use cite, citep or citet for a standalone document."})
     duplicate=sorted({k for k in keys if keys.count(k)>1})
     if duplicate:
         issues.append({"units":[],"message":"Duplicate bibliography keys: "+", ".join(duplicate)})
