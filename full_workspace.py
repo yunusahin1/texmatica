@@ -27,6 +27,7 @@ from prompt_toolkit.data_structures import Point
 from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import TextArea, Frame
 
+from conversation import Conversation
 from terminal_ui import (UI_SINK, CANCEL_EVENT, WorkspaceCompleter, safe, short_path,
                          duration, pdf_state, version_label, check_cancelled)
 
@@ -80,7 +81,8 @@ class FullWorkspace:
             prompt=[("class:prompt","❯ ")],history=InMemoryHistory(),
             completer=WorkspaceCompleter(self.files),complete_while_typing=False,
             wrap_lines=True,focus_on_click=True)
-        self.chat=TextArea(read_only=True,scrollbar=True,wrap_lines=True,focusable=True,focus_on_click=True)
+        self.conversation=Conversation()
+        self.chat=Window(self.conversation,wrap_lines=False,always_hide_cursor=True)
         self.tree_control=FormattedTextControl(self.tree_text,focusable=True,
             get_cursor_position=lambda:Point(x=0,y=self.selected),show_cursor=False)
         self.tree=Window(self.tree_control,wrap_lines=False,cursorline=True,
@@ -101,8 +103,9 @@ class FullWorkspace:
                    width=Dimension(min=18,preferred=36,max=44)),
             filter=Condition(lambda:self.sidebar_visible and get_app().output.get_size().columns>=72))
         main=HSplit([
-            Frame(self.chat,title="Conversation"),
-            Window(FormattedTextControl(self.status_text),height=3,wrap_lines=True),
+            Frame(self.chat,title=lambda:"Conversation" if self.conversation.follow else "Conversation · reading history"),
+            Window(FormattedTextControl(self.conversation_nav),height=1),
+            Window(FormattedTextControl(self.status_text),height=Dimension(min=1,max=3,preferred=3),wrap_lines=True),
             Frame(self.editor,title="Ask TeXMatica")])
         layout=HSplit([
             Window(FormattedTextControl(self.header),height=1),
@@ -117,15 +120,26 @@ class FullWorkspace:
                 "prompt":"bold ansicyan","frame.border":"ansicyan","frame.label":"bold ansicyan",
                 "selected":"bg:ansicyan ansiblack","tex":"ansicyan","pdf":"ansigreen",
                 "warning":"ansiyellow","action":"bold ansicyan",
+                "chat.user":"bold", "chat.answer":"", "chat.system":"ansibrightblack",
+                "chat.result":"ansigreen", "chat.warning":"ansiyellow", "chat.error":"ansired",
+                "chat.thumb":"ansicyan", "chat.track":"ansibrightblack",
                 "completion-menu.completion.current":"bg:ansicyan ansiblack"}),
             input=input,output=output)
 
-    def append(self,text):
+    def append(self,text,role="system"):
         value=safe(text).strip()
         if not value:
             return
         self.transcript=(self.transcript+"\n\n"+value).lstrip()[-MAX_TRANSCRIPT:]
-        self.chat.buffer.set_document(Document(self.transcript,len(self.transcript)),bypass_readonly=True)
+        self.conversation.append(value,role)
+
+    def conversation_nav(self):
+        chat=self.conversation
+        def latest(event):
+            if event.event_type==MouseEventType.MOUSE_UP:
+                chat.latest()
+        state="Following latest" if chat.follow else "Reading history"+(f" · {chat.unread} new" if chat.unread else "")
+        return FormattedText([("class:dim"," "+state+" · PgUp/PgDn  "),("class:action","[Latest ↓]",latest)])
 
     def refresh_files(self):
         self.rows=explorer_rows(self.ws.root,self.files())
@@ -158,7 +172,7 @@ class FullWorkspace:
 
     def footer(self):
         active=self.ws.active.name if self.ws.active else "New document"
-        return FormattedText([("class:dim"," "+safe(active)+" · F2 files · F3 input · F4 transcript · F6 view · Alt+Enter newline · Ctrl-C cancel")])
+        return FormattedText([("class:dim"," "+safe(active)+" · F2 files · F3 input · F4 chat · PgUp/PgDn scroll · Ctrl+End latest · Ctrl-C cancel")])
 
     def status_text(self):
         if self.busy:
@@ -245,6 +259,25 @@ class FullWorkspace:
         @keys.add("f4")
         def transcript_focus(event):
             self.app.layout.focus(self.chat)
+        @keys.add("pageup",filter=~has_focus(self.tree),eager=True)
+        def chat_page_up(event):
+            self.conversation.page(-1)
+        @keys.add("pagedown",filter=~has_focus(self.tree),eager=True)
+        def chat_page_down(event):
+            self.conversation.page(1)
+        @keys.add("up",filter=has_focus(self.chat),eager=True)
+        def chat_up(event):
+            self.conversation.scroll(-1)
+        @keys.add("down",filter=has_focus(self.chat),eager=True)
+        def chat_down(event):
+            self.conversation.scroll(1)
+        @keys.add("home",filter=has_focus(self.chat),eager=True)
+        def chat_first(event):
+            self.conversation.first()
+        @keys.add("end",filter=has_focus(self.chat),eager=True)
+        @keys.add("c-end",eager=True)
+        def chat_latest(event):
+            self.conversation.latest()
         @keys.add("f6")
         def open_file(event):
             self.activate(view_source=True)
@@ -278,7 +311,20 @@ class FullWorkspace:
 
     def receive(self,kind,value):
         if kind=="text":
-            self.append(value)
+            role="error" if value.startswith(("Error:","Unexpected error:")) else "warning" if value.startswith("Warning:") else "system"
+            self.append(value,role)
+        elif kind=="answer":
+            self.append(value,"answer")
+        elif kind=="summary":
+            title=value["title"]+" · "+value["elapsed"]+"\n"+value["stats"]
+            if value["artifacts"]:
+                title+="\n\n"+"\n".join(value["artifacts"])
+            role="error" if value["failed"] else "warning" if value["cancelled"] else "summary"
+            self.append(title,role)
+            if value["warnings"]:
+                warnings=value["warnings"]
+                self.append("\n".join(w[:400] for w in warnings[:3])+
+                    (f"\n{len(warnings)-3} more notices · /last" if len(warnings)>3 else "\n/last for details"),"warning")
         elif kind=="task":
             self.snapshot=value
         elif kind=="models":
@@ -301,7 +347,7 @@ class FullWorkspace:
             return
         if text=="/clear":
             self.transcript=""
-            self.chat.buffer.set_document(Document(""),bypass_readonly=True)
+            self.conversation.clear()
             self.app.invalidate()
             return
         if text=="/files":
@@ -315,7 +361,8 @@ class FullWorkspace:
                             or "No documents yet.")
             self.app.invalidate()
             return
-        self.append("You › "+text)
+        self.append(text,"user")
+        self.conversation.latest()
         self.busy=True
         self.cancel.clear()
         self.snapshot=None

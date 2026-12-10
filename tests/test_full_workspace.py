@@ -73,7 +73,7 @@ class FullWorkspaceTests(unittest.TestCase):
                 message("Warning: limited coverage","yellow",error=True)
             self.assertIsNone(task.live)
             self.assertTrue(any(k=="task" and v and v["section_count"]==(1,2) for k,v in events))
-            self.assertTrue(any(k=="text" and "notes.tex" in v for k,v in events))
+            self.assertTrue(any(k=="summary" and any("notes.tex" in item for item in v["artifacts"]) for k,v in events))
             self.assertNotIn("private",str(events))
         finally:
             UI_SINK.reset(token)

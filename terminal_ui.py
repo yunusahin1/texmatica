@@ -117,7 +117,7 @@ def answer(text):
     task = ACTIVE_TASK.get()
     if task is not None and task.enabled:
         task.response = safe(text)
-    elif emit_ui("text",safe(text)):
+    elif emit_ui("answer",safe(text)):
         return
     elif interactive():
         console().print(Markdown(safe(text), hyperlinks=False))
@@ -455,15 +455,11 @@ class TaskView:
             rows.append(Text("  /files to open a file · /view · /diff · /compile" if is_wsl() else
                              "  Click a file · /view · /diff · /compile", style="dim"))
         if self.sink is not None:
-            self.sink("text",title+" · "+elapsed+"\n"+stats.strip())
-            for artifact in self.artifacts:
-                self.sink("text",artifact)
-            for warning in self.warnings[:5]:
-                self.sink("text",warning[:800])
-            if len(self.warnings)>5:
-                self.sink("text",f"{len(self.warnings)-5} more notices · /last")
+            self.sink("summary",{"title":title,"elapsed":elapsed,"stats":stats.strip(),
+                "artifacts":list(self.artifacts),"warnings":list(self.warnings),
+                "failed":self.failed,"cancelled":self.cancelled})
             if self.response is not None:
-                self.sink("text",self.response)
+                self.sink("answer",self.response)
             self.sink("task",None)
             return
         self.out.print(Panel(Group(*rows), border_style=style, box=box.ROUNDED,
