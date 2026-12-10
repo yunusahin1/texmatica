@@ -27,7 +27,7 @@ def pdf_fixture(path):
 class ImportsTests(unittest.TestCase):
     def test_pdf_pages_and_page_retrieval(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)
+            root=Path(tmp).resolve()
             path=root/"homework.pdf"
             pdf_fixture(path)
             pages,notices=extract_document(path)
@@ -47,7 +47,7 @@ class ImportsTests(unittest.TestCase):
                 extract_document(path)
     def test_import_copy_and_attachment_followup(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)
+            root=Path(tmp).resolve()
             source=root/"my homework.txt"
             source.write_text("Question 1: solve x+2=5.",encoding="utf-8")
             ai=Mock(model="test",context=16384)
@@ -70,7 +70,7 @@ class ImportsTests(unittest.TestCase):
             self.assertEqual(ws.attachments,[])
     def test_imported_tex_is_not_edit_target(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)
+            root=Path(tmp).resolve()
             source=root/"hw.tex"
             source.write_text("Solve x=2.",encoding="utf-8")
             ai=Mock(model="test",context=16384)
@@ -82,7 +82,7 @@ class ImportsTests(unittest.TestCase):
             self.assertIn("Solve x=2",ai.generate.call_args.args[0])
     def test_document_creation_from_attachment(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)
+            root=Path(tmp).resolve()
             source=root/"hw.txt"
             source.write_text("Question 1: compute 2+3.",encoding="utf-8")
             ai=Mock(model="test",context=16384)
