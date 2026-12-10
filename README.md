@@ -63,6 +63,28 @@ The default model is gemma4:latest. To use another locally installed Gemma 4
 variant, set the TUTORIAL_MODEL environment variable. OLLAMA_HOST can override
 the default local Ollama address.
 
+## Revise an existing document
+
+Reference a .tex file and describe the changes:
+
+    tutorial --file documents/analysis.tex "Add more worked examples to Chapter 2."
+    tutorial @documents/analysis.tex "Correct the proofs and expand the exercises."
+    tutorial --file "documents/my notes.tex" "Make the explanations more rigorous."
+
+At the interactive prompt, enter e.g. @"documents/my notes.tex" Add examples.
+The program selects relevant body blocks, reviews the changes and checks
+mathematics and LaTeX structure. It retains the original preamble and unchanged
+blocks, then saves a timestamped revised .tex file beside the original. Repeat
+using the revised file for subsequent edits. To explicitly replace the original:
+
+    tutorial --file documents/analysis.tex --in-place "Correct the theorem statement."
+
+Revision currently supports standalone UTF-8 .tex files with standard LaTeX
+body syntax, not multi-file projects, oversized sections, or preamble redesign.
+Selection and review are model-based; verify edits and compile trusted source
+yourself. It is not a TeX compiler. Existing consistency comments may need
+rechecking after revision.
+
 ## Development
 
     python -m pip install -e .

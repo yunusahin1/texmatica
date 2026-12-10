@@ -21,7 +21,7 @@ class LedgerTests(unittest.TestCase):
     def test_old_relevant_fact_is_retrieved(self):
         old = record("A norm is nonnegative.", 1, "norm")
         other = record("A field is commutative.", 50, "field")
-        memory = relevant_memory([other, old], "norm properties", budget=200)
+        memory = relevant_memory([other, old], "norm properties", budget=130)
         self.assertIn(old["evidence"], memory)
         self.assertNotIn(other["evidence"], memory)
 

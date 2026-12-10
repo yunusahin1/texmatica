@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 import requests
+from revision import revise_document, parse_reference, RevisionError
 from symbolic import CHECK_SCHEMA, EXTRACTION_PROMPT, CheckError, check_claims
 from ledger import (ENTRY_SCHEMA, LedgerError, extract_entries, extraction_prompt,
                     relevant_memory, audit_document)
@@ -402,7 +403,7 @@ def assemble(plan, bodies):
 def atomic_write(path, text):
     # A partial model response or interrupted write must not look completed.
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
-                                     dir=path.parent, delete=False) as tmp:
+                                     dir=path.parent, delete=False, newline="") as tmp:
         temp = Path(tmp.name)
         try:
             tmp.write(text)
@@ -485,9 +486,11 @@ def generate_document(ai, request, directory=Path("documents")):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Ask Gemma 4 for any mathematical LaTeX document."
+        description="Create or revise mathematical LaTeX documents with Gemma 4."
     )
     parser.add_argument("request", nargs="*", help="Mathematical request (or enter it interactively).")
+    parser.add_argument("-f", "--file", type=Path, help="Existing .tex file to revise.")
+    parser.add_argument("--in-place", action="store_true", help="Replace the referenced file instead of making a revised copy.")
     args = parser.parse_args(argv)
     try:
         if args.request:
@@ -495,13 +498,28 @@ def main(argv=None):
         elif not sys.stdin.isatty():
             request = sys.stdin.read()
         else:
-            request = input("What mathematical document would you like to create?\n> ")
+            request = input("What mathematical document would you like to create or revise?\n> ")
+        source = args.file
+        if source is None:
+            # Shell quoting has already grouped an @path containing spaces.
+            if args.request and args.request[0].startswith("@") and args.request[0].lower().endswith(".tex"):
+                source = Path(args.request[0][1:])
+                request = " ".join(args.request[1:])
+            else:
+                source, request = parse_reference(request)
         if not request.strip():
-            raise GenerationError("Enter a mathematical topic or request.")
+            raise GenerationError("Enter a mathematical topic or revision request.")
+        if args.in_place and source is None:
+            raise GenerationError("--in-place requires a file reference.")
         model = os.getenv("TUTORIAL_MODEL", "gemma4:latest")
         host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-        path = generate_document(Ollama(model, host), request)
-        print(f"Created: {path}")
+        ai = Ollama(model, host)
+        if source is not None:
+            path = revise_document(ai, source, request, reviewed_unit, atomic_write, args.in_place)
+            print(f"Revised: {path}")
+        else:
+            path = generate_document(ai, request)
+            print(f"Created: {path}")
         return 0
     except (GenerationError, OSError, ValueError, EOFError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
