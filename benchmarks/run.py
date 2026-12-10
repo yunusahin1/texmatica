@@ -75,7 +75,7 @@ def evaluate_case(ai, case, directory):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case",action="append",help="Repeat to select cases; default all.")
-    parser.add_argument("--model",default=os.getenv("TUTORIAL_MODEL","gemma4:latest"))
+    parser.add_argument("--model",default=os.getenv("TEXMATICA_MODEL",os.getenv("TUTORIAL_MODEL","gemma4:latest")))
     parser.add_argument("--host",default=os.getenv("OLLAMA_HOST","http://localhost:11434"))
     parser.add_argument("--out",type=Path,default=Path("benchmark-results"))
     args=parser.parse_args()

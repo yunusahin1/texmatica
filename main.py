@@ -1,4 +1,4 @@
-"""One-prompt mathematical LaTeX generator using local Gemma 4."""
+"""TeXMatica: mathematical LaTeX and PDF authoring with local Gemma 4."""
 import json
 import hashlib
 import os
@@ -876,7 +876,7 @@ def _generate_document(ai, request, directory):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Create or revise mathematical LaTeX documents with Gemma 4."
+        prog="texmatica", description="TeXMatica — create or revise mathematical LaTeX documents with Gemma 4."
     )
     parser.add_argument("request", nargs="*", help="Mathematical request (or enter it interactively).")
     parser.add_argument("-f", "--file", type=Path, help="Existing .tex file to revise.")
@@ -884,7 +884,7 @@ def main(argv=None):
     parser.add_argument("--continue", dest="resume_session", action="store_true", help="Resume the last interactive workspace session.")
     args = parser.parse_args(argv)
     try:
-        model = os.getenv("TUTORIAL_MODEL", "gemma4:latest")
+        model = os.getenv("TEXMATICA_MODEL", os.getenv("TUTORIAL_MODEL", "gemma4:latest"))
         host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
         ai = Ollama(model, host)
         if args.resume_session and (args.request or args.file or args.in_place or not sys.stdin.isatty()):

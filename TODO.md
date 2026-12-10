@@ -1,4 +1,4 @@
-# Roadmap: mathematics-first LaTeX author
+# TeXMatica roadmap: mathematics-first LaTeX author
 
 ## Non-negotiable requirements
 

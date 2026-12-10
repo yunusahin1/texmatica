@@ -3,14 +3,14 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tutorial-cli"
-version = "0.15.0"
-description = "Generate mathematics LaTeX documents with Gemma 4."
+name = "texmatica"
+version = "0.16.0"
+description = "TeXMatica: a local AI workspace for mathematical LaTeX and PDF documents."
 requires-python = ">=3.9"
 dependencies = ["requests>=2.31", "rich>=13.7,<15", "prompt-toolkit>=3.0.43,<4"]
 
 [project.scripts]
-tutorial = "main:main"
+texmatica = "main:main"
 
 [tool.setuptools]
 py-modules = ["main", "symbolic", "ledger", "revision", "texcheck", "locks", "quality", "workspace", "terminal_ui"]

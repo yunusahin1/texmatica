@@ -1,4 +1,6 @@
-# Tutorial CLI
+# TeXMatica
+
+**From mathematical ideas to rigorous documents.**
 
 Ask for any mathematics document, get editable LaTeX and a compiled PDF. Uses local Gemma 4 through Ollama.
 
@@ -18,9 +20,23 @@ Start Ollama if it is not already running:
 
     ollama serve
 
+## Upgrade from Tutorial CLI
+
+From your existing checkout:
+
+    git pull origin main
+    python -m pip uninstall -y tutorial-cli
+    python -m pip install -e .
+    texmatica
+
+Existing .tex/.pdf documents, saved sessions, generation checkpoints, and the
+previously built PDF compiler image remain compatible. The old hidden cache
+names and Docker image tag are retained intentionally. The new installed command
+and package name are both texmatica.
+
 ## Use
 
-    tutorial
+    texmatica
 
 Enter a request at the interactive prompt. The interactive workspace stays open after
 each operation. Follow up naturally: ask for revisions to the active document,
@@ -28,21 +44,21 @@ create a new document, or ask a mathematical question without modifying files.
 Use @file.tex anywhere in a prompt to select a document; quote paths with spaces.
 Revisions create a new version by default. The last session is stored locally in
 .tutorial-session.json in the current directory (recent requests and file paths).
-Use /resume or tutorial --continue to restore it; /new starts a fresh session.
+Use /resume or texmatica --continue to restore it; /new starts a fresh session.
 One-shot commands and piped input still work as before.
 
 Or pass the request directly:
 
-    tutorial "Write a rigorous textbook on real analysis with proofs and exercises."
-    tutorial "Solve the integral of x sin(x) step by step."
-    tutorial "Write an article about the spectral theorem."
-    tutorial "Create graduate-level probability lecture notes in Turkish."
+    texmatica "Write a rigorous textbook on real analysis with proofs and exercises."
+    texmatica "Solve the integral of x sin(x) step by step."
+    texmatica "Write an article about the spectral theorem."
+    texmatica "Create graduate-level probability lecture notes in Turkish."
 
 For multiline requests, use standard input:
 
-    tutorial < homework.txt
+    texmatica < homework.txt
 
-You can also run python main.py instead of tutorial.
+You can also run python main.py instead of texmatica.
 
 The program decides the document type, language, level and structure automatically.
 It automatically plans chapters and subsections, drafts and reviews each unit,
@@ -71,12 +87,12 @@ Avoid running the same request concurrently; delete its checkpoint to start fres
 See TODO.md for the quality and reliability roadmap.
 
 The default model is gemma4:latest. To use another locally installed Gemma 4
-variant, set the TUTORIAL_MODEL environment variable. OLLAMA_HOST can override
+variant, set the TEXMATICA_MODEL environment variable (the former TUTORIAL_MODEL is still supported). OLLAMA_HOST can override
 the default local Ollama address.
 
 ## Interactive workspace
 
-    tutorial
+    texmatica
     math> Create a textbook on linear algebra.
     math> Expand the proof of the spectral theorem.
     math> Add exercises with complete solutions.
@@ -92,7 +108,7 @@ active file. During model requests an animated elapsed-time indicator shows
 waiting, thinking (when Ollama actually sends thinking chunks), or generating
 with a live output-character count. Completed stages include timing and actual
 Ollama token counts when available. Raw model thinking is not displayed or saved.
-Non-terminal output stays plain. Set TUTORIAL_PLAIN=1 to disable the enhanced UI.
+Non-terminal output stays plain. Set TEXMATICA_PLAIN=1 to disable the enhanced UI (TUTORIAL_PLAIN is still supported).
 
 Commands: /help, /files, /open PATH, /status, /compile, /diff, /undo, /resume,
 /new and /exit. /undo selects a previous copy; it does not delete or overwrite
@@ -106,9 +122,9 @@ and paths; remove .tutorial-session.json to delete the saved session.
 
 Reference a .tex file and describe the changes:
 
-    tutorial --file documents/analysis.tex "Add more worked examples to Chapter 2."
-    tutorial @documents/analysis.tex "Correct the proofs and expand the exercises."
-    tutorial --file "documents/my notes.tex" "Make the explanations more rigorous."
+    texmatica --file documents/analysis.tex "Add more worked examples to Chapter 2."
+    texmatica @documents/analysis.tex "Correct the proofs and expand the exercises."
+    texmatica --file "documents/my notes.tex" "Make the explanations more rigorous."
 
 At the interactive prompt, enter e.g. @"documents/my notes.tex" Add examples.
 The program selects relevant body blocks, reviews the changes and checks
@@ -116,7 +132,7 @@ mathematics and LaTeX structure. It retains the original preamble and unchanged
 blocks, then saves a timestamped revised .tex file beside the original. Repeat
 using the revised file for subsequent edits. To explicitly replace the original:
 
-    tutorial --file documents/analysis.tex --in-place "Correct the theorem statement."
+    texmatica --file documents/analysis.tex --in-place "Correct the theorem statement."
 
 Interrupted revisions resume automatically when you repeat the same command
 with the same source contents, model and settings. Completed blocks are stored
@@ -189,7 +205,7 @@ Actions workflow. Standard unit tests need neither Ollama nor Docker.
 
 ## Short documents and optional mathematical checks
 
-Specify a page target naturally, for example `tutorial "Create a two-page note on Diophantine m-tuples"`.
+Specify a page target naturally, for example `texmatica "Create a two-page note on Diophantine m-tuples"`.
 Requests for one to four pages use a single compact generation unit, with a
 length budget and no redundant title section or table of contents. Page counts
 are approximate unless the optional isolated compiler is available; the compiler

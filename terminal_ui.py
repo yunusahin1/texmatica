@@ -20,7 +20,7 @@ def safe(text):
     return "".join(c for c in str(text) if c in "\n\t" or (ord(c) >= 32 and not 127 <= ord(c) <= 159))
 
 def interactive():
-    return (os.getenv("TUTORIAL_PLAIN") != "1" and os.getenv("TERM") != "dumb"
+    return (os.getenv("TEXMATICA_PLAIN", os.getenv("TUTORIAL_PLAIN")) != "1" and os.getenv("TERM") != "dumb"
             and sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
 
 def console(stderr=False):
@@ -47,11 +47,11 @@ def answer(text):
 
 def banner(model, root):
     if not interactive():
-        print("Tutorial CLI | " + safe(model) + " | Mathematics workspace")
+        print("TeXMatica | " + safe(model) + " | Mathematics workspace")
         print("Create or revise LaTeX in natural language. /help for commands, /exit to quit.")
         return
     content = Text()
-    content.append("Tutorial CLI", style="bold bright_magenta")
+    content.append("TeXMatica", style="bold bright_magenta")
     content.append("  /  mathematics workspace\n", style="dim")
     content.append(safe(model), style="cyan")
     content.append("  ·  " + safe(root) + "\n", style="dim")
