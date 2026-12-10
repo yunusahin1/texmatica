@@ -51,7 +51,7 @@ class MathDocumentTests(unittest.TestCase):
                 main.generate_document(ai, "Write a book", directory)
             self.assertFalse(directory.exists())
             ai.generate.reset_mock(side_effect=True)
-            ai.generate.side_effect = [v for body in BODIES[1:] for v in (body, body)]
+            ai.generate.side_effect = [v for body in BODIES[1:] for v in (body, body, '{"claims": []}')]
             path = main.generate_document(ai, "Write a book", directory)
             self.assertEqual(ai.generate.call_count, 6)
             self.assertIn(BODIES[0], path.read_text(encoding="utf-8"))

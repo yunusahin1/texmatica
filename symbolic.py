@@ -109,5 +109,5 @@ Only extract calculations that can be faithfully expressed this way:
 For unused fields use q=[\"0\"] and scalar fields \"0\". Do not extract symbolic
 parameters, transcendental functions, approximate numbers, multivariate
 expressions or general theorem claims. Do not silently correct wrong answers.
-LA TEX BODY:
+LATEX BODY:
 """
