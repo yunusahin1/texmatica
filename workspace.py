@@ -313,6 +313,7 @@ class Workspace:
             elif self.state_path.exists():
                 print("A saved session is available: /resume")
             while True:
+                raw=""
                 try:
                     raw=prompt.read(self.active).strip()
                     if not raw:
@@ -328,5 +329,5 @@ class Workspace:
                 except KeyboardInterrupt:
                     print("\nCancelled. Completed work is retained; repeat the request to resume.")
                 except self.errors as exc:
-                    if not interactive() or not self.last_task or not self.last_task.failed:
+                    if not interactive() or not self.last_task or not self.last_task.failed or raw.startswith("/"):
                         message("Error: "+terminal_text(exc), "bold red", error=True)

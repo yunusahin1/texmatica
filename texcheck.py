@@ -32,7 +32,7 @@ def docker_available():
 SYSTEM_PATHS = ("/usr", "/bin", "/sbin", "/lib", "/lib64",
                 "/etc/texmf", "/etc/fonts", "/etc/ld.so.cache",
                 "/etc/alternatives", "/var/lib/texmf", "/var/cache/fontconfig",
-                "/etc/localtime", "/etc/machine-id")
+                "/etc/localtime")
 
 LOCAL_SCRIPT = """set -eu
 mkdir -p "$TEXMFVAR" "$TEXMFCONFIG" "$TEXMFCACHE" "$XDG_CACHE_HOME"

@@ -65,9 +65,10 @@ def console(stderr=False):
 def message(text, style="", *, error=False):
     value = safe(text)
     task = ACTIVE_TASK.get()
-    if task is not None and task.enabled and (error or value.lstrip().startswith("Warning:")):
+    if task is not None and (error or value.lstrip().startswith("Warning:")):
         task.note(value, warning=True)
-        return
+        if task.enabled:
+            return
     if interactive():
         console(error).print(Text(value, style=style))
     else:
@@ -75,16 +76,16 @@ def message(text, style="", *, error=False):
 
 def stage(text):
     task = ACTIVE_TASK.get()
-    if task is not None and task.enabled:
+    if task is not None:
         task.stage(text)
-    else:
+    if task is None or not task.enabled:
         message("  " + str(text), "dim cyan")
 
 def result(text):
     task = ACTIVE_TASK.get()
-    if task is not None and task.enabled:
+    if task is not None:
         task.artifact(text)
-    else:
+    if task is None or not task.enabled:
         message("  " + str(text), "bold green")
 
 def answer(text):
@@ -173,13 +174,15 @@ class TaskView:
         self.cancelled = False
         self.thinking = False
         self.output_chars = 0
+        self.spinner = Spinner("dots", style="cyan")
+        self.last_refresh = 0.0
 
     def __enter__(self):
         self.started = time.monotonic()
         self.token = ACTIVE_TASK.set(self)
         if self.enabled:
             self.out = self.out or console()
-            self.live = Live(self.render(), console=self.out, transient=True,
+            self.live = Live(get_renderable=self.render, console=self.out, transient=True,
                              refresh_per_second=8, redirect_stdout=False, redirect_stderr=False)
             self.live.start()
         return self
@@ -222,7 +225,10 @@ class TaskView:
         self.output_chars += len(output)
         self.state = ("generating" if self.output_chars else
                       "thinking" if self.thinking else "waiting for model")
-        self.refresh()
+        now = time.monotonic()
+        if now - self.last_refresh >= 0.1:
+            self.last_refresh = now
+            self.refresh()
 
     def end_model(self, phase, elapsed, tokens, completed):
         if tokens is not None:
@@ -240,8 +246,8 @@ class TaskView:
         status = Text.assemble((self.phase, "bold cyan"), ("  ·  " + self.state, "dim"))
         if self.output_chars and self.state == "generating":
             status.append(f"  {self.output_chars:,} chars", style="dim")
-        spin = Spinner("dots", text=status, style="cyan")
-        rows = [spin]
+        self.spinner.text = status
+        rows = [self.spinner]
         if self.section_count:
             current, total = self.section_count
             # This is current section, not a fabricated overall percentage.
@@ -255,12 +261,12 @@ class TaskView:
 
     def refresh(self):
         if self.live:
-            self.live.update(self.render())
+            self.live.refresh()
 
     def summary(self):
         elapsed = duration(time.monotonic() - self.started)
         title = "Cancelled" if self.cancelled else "Stopped" if self.failed else "Completed"
-        style = "yellow" if self.cancelled or self.warnings else "red" if self.failed else "green"
+        style = "red" if self.failed else "yellow" if self.cancelled or self.warnings else "green"
         if not self.failed and not self.cancelled and self.warnings:
             title = "Completed with notices"
         header = Text.assemble((title, "bold "+style),
@@ -286,7 +292,7 @@ class TaskView:
     def __exit__(self, exc_type, exc, tb):
         try:
             self.cancelled = exc_type is KeyboardInterrupt
-            self.failed = exc_type is not None and not self.cancelled
+            self.failed = self.failed or (exc_type is not None and not self.cancelled)
             if exc is not None:
                 self.note("Cancelled by user" if self.cancelled else "Error: " + safe(exc), warning=True)
             if self.live:
@@ -328,9 +334,9 @@ class Activity:
     def __enter__(self):
         self.started = time.monotonic()
         self.owner = ACTIVE_TASK.get()
-        if self.enabled and self.owner is not None and self.owner.enabled:
+        if self.owner is not None:
             self.owner.begin_model(self.phase)
-        elif self.enabled:
+        if self.enabled and (self.owner is None or not self.owner.enabled):
             self.progress = Progress(SpinnerColumn(style="bright_magenta"),
                 TextColumn("{task.description}", markup=False),
                 TimeElapsedColumn(), console=console(True), transient=True,
@@ -361,7 +367,7 @@ class Activity:
             self.tokens = data["eval_count"]
 
     def __exit__(self, exc_type, exc, tb):
-        if self.owner is not None and self.owner.enabled:
+        if self.owner is not None:
             self.owner.end_model(self.phase, time.monotonic()-self.started, self.tokens,
                                  exc_type is None and self.completed)
         if self.progress:

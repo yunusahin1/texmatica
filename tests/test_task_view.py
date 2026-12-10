@@ -38,6 +38,13 @@ class TaskViewTests(unittest.TestCase):
         self.assertTrue(task.failed)
         self.assertIn("Ollama unavailable",task.details())
 
+    def test_explicit_failure_not_reported_as_success(self):
+        out=Console(file=io.StringIO(),width=76,force_terminal=False)
+        with TaskView(enabled=True,out=out) as task:
+            task.failed=True
+        self.assertTrue(task.failed)
+        self.assertIn("Stopped",out.file.getvalue())
+
     def test_narrow_terminal(self):
         out=Console(file=io.StringIO(),width=36,force_terminal=False)
         with TaskView(enabled=True,out=out):
