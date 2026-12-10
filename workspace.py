@@ -12,6 +12,7 @@ from effort import MODES, DESCRIPTIONS, preference_scope
 from model_management import model_report, stats_report, validate_context, reviewer_name
 from retrieval import retrieve, context_budget, MAX_FILES
 from document_imports import SUFFIXES, checked_document, import_document, is_imported
+from file_picker import choose_document
 from project_context import FILENAME, read_project, initialize, enabled_by_default, with_project
 from texcheck import publish_pdf
 from terminal_ui import WorkspacePrompt, banner, answer as render_answer, message, result as show_result, show_diff, TaskView, show_help, show_files, clear_screen, interactive, is_wsl, browse_documents, choose_model, UI_SINK, check_cancelled
@@ -32,7 +33,7 @@ HELP = """Natural-language requests:
 Workspace commands:
   /help             Show this help
   /files            Browse local generated documents and imported sources
-  /import PATH      Copy a document into imports/ and attach it (read-only)
+  /import [PATH]    Open Windows file picker (WSL/Windows) or import a path
   /attach PATH      Attach a local document without copying
   /attachments     List attached reference sources
   /detach          Clear attachments, without deleting files
@@ -442,9 +443,18 @@ class Workspace:
                 raise SessionError("Usage: /open PATH")
             self.select(self.input_path(arg))
         elif command in ("/import","/attach"):
-            if not arg:
-                raise SessionError("Enter a file path: /import PATH (Tab completes paths).")
-            self.attach(self.input_path(arg),copy=command=="/import")
+            if not arg and command=="/import":
+                message("Opening Windows file picker. Choose a document or cancel.")
+                path=choose_document(wsl=is_wsl())
+                check_cancelled()
+                if path is None:
+                    message("Import cancelled. No files changed.")
+                    return True
+            elif not arg:
+                raise SessionError("Enter a file path: /attach PATH (Tab completes paths).")
+            else:
+                path=self.input_path(arg)
+            self.attach(path,copy=command=="/import")
         elif command=="/attachments":
             message("Attached sources:\n"+("\n".join(str(p) for p in self.attachments) or "(none)"))
         elif command=="/detach":

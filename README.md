@@ -416,9 +416,13 @@ Input focus recovery: typing or pasting while the transcript or Explorer has foc
 
 ## Import homework and reference documents
 
-Use the Import toolbar control or /import PATH. Type, paste or drag a path
-into the input; Tab completes paths. On WSL, Windows drive paths are converted
-with wslpath. Import copies the original bytes into imports/ with a content
+Click Import in the toolbar (or enter /import with no path) to open the native
+Windows file-selection dialog on WSL or Windows. Select a supported document
+and click Open; cancellation leaves the workspace unchanged. No model call
+is needed to select a file. Windows PowerShell and WSL interoperability must
+be available. On other platforms, or if the dialog fails, use /import PATH.
+Type or paste a path into the input; Tab completes paths. On WSL, Windows
+paths are converted with wslpath. Import copies the original bytes into imports/ with a content
 hash suffix, then attaches the copy as read-only context. /attach PATH reads
 a file in place instead. /attachments lists sources; /detach clears context
 without deleting files. Up to four files are attached. The Explorer includes

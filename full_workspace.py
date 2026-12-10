@@ -450,7 +450,7 @@ class FullWorkspace:
             self.notice="An operation is running · Ctrl-C to cancel"
             self.app.invalidate()
             return
-        if text in ("/import","/attach"):
+        if text=="/attach":
             self.focus_input()
             self.editor.text=text+" "
             self.editor.buffer.cursor_position=len(self.editor.text)
@@ -481,7 +481,7 @@ class FullWorkspace:
         self.busy=True
         self.cancel.clear()
         self.snapshot=None
-        self.notice="Working"
+        self.notice="Choose a file in the Windows dialog (or cancel)" if text=="/import" else "Working"
         self.app.create_background_task(self.execute(text))
         self.app.invalidate()
 
